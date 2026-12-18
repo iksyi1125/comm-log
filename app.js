@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.6';
+const APP_VERSION = '2026.12.18.7';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -391,13 +391,14 @@ function route(force = false) {
 // ──────────────────────────────────────────────────────────────
 function itemHTML(r, opts = {}) {
   const due = dueInfo(r);
-  const lf = lastFu(r);
   const sel = opts.selected === r.id;
   return `<button class="item${sel ? ' sel' : ''}${r.archived ? ' archived' : ''}" data-go="#/records/${r.id}">
-    <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}
-      <span class="rt"><span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span></div>
-    <div class="item-title">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}</div>
-    <div class="item-sub">${r.owner ? `F/up ${esc(r.owner)}` : 'F/up 담당 미정'}${r.dueDate ? ` · 납기 ${shortDate(r.dueDate)}` : ''}${lf ? ` · <span class="fu">${shortDate(lf.date)} ${esc(lf.text.split('\n')[0].slice(0, 60))}</span>` : ''}</div>
+    <div class="i-main">
+      <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}<span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>
+      <div class="item-title">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}</div>
+    </div>
+    <div class="i-owner">${r.owner ? esc(r.owner) : '<span class="none">미정</span>'}</div>
+    <div class="i-due">${r.dueDate ? `<b>${shortDate(r.dueDate)}</b>${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span class="none">-</span>'}</div>
   </button>`;
 }
 const oneLine = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n) + '…' : x; };
@@ -412,18 +413,54 @@ function rowHTML(r, selId) {
 }
 // 휴대폰에서는 목록(list), PC에서는 가로로 넓은 표(grid)가 보입니다.
 function listBlock(list, selId, emptyText) {
-  return `<div class="list cards">${list.length ? list.map((r) => itemHTML(r, { selected: selId })).join('') : `<div class="empty">${emptyText}</div>`}</div>
+  return `<div class="list cards">${list.length ? `<div class="list-head"><span>내용</span><span>담당</span><span>납기</span></div>${list.map((r) => itemHTML(r, { selected: selId })).join('')}` : `<div class="empty">${emptyText}</div>`}</div>
     <table class="grid"><thead><tr><th>소통일</th><th>대상자</th><th>카테고리</th><th>요지 / 내용</th><th>상태</th><th>납기</th><th>F/up 담당</th><th>최근 F/up</th></tr></thead>
       <tbody>${list.length ? list.map((r) => rowHTML(r, selId)).join('') : `<tr class="none"><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody></table>`;
 }
 
+// 통계용 가로 막대 표: rows = [{ label, n, extra }]
+function statTable(head, rows, emptyText) {
+  if (!rows.length) return `<div class="list"><div class="empty">${emptyText}</div></div>`;
+  const max = Math.max(1, ...rows.map((x) => x.n));
+  return `<table class="stat"><thead><tr>${head.map((h, i) => `<th class="${i >= 1 ? 'r' : ''}"${i === 0 ? ' colspan="2"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((x) => `<tr>
+    <th>${esc(x.label)}</th><td class="b"><span class="bar"><i class="${x.tone || ''}" style="width:${(x.n / max) * 100}%"></i></span></td>
+    <td class="n">${x.n}</td>${(x.extra || []).map((e) => `<td class="n ${e.cls || ''}">${e.v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
 function renderOverview(view) {
   view.dataset.view = 'overview';
+  const all = S.records;
   const open = openRecs(); const over = overdueRecs(); const soon = soonRecs();
-  const month = today().slice(0, 7);
+  const t = today(); const month = t.slice(0, 7);
   const doneMonth = active().filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(month));
-  const recent = active().slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 8);
   const d = new Date();
+
+  // 처리 지표 (보관한 기록 포함)
+  const done = all.filter((r) => r.status === 'done' && r.completedAt);
+  const leadDays = done.filter((r) => r.date).map((r) => Math.max(0, daysBetween(r.date, r.completedAt)));
+  const avgLead = leadDays.length ? (leadDays.reduce((a, b) => a + b, 0) / leadDays.length) : null;
+  const doneWithDue = done.filter((r) => r.dueDate);
+  const onTime = doneWithDue.filter((r) => r.completedAt <= r.dueDate).length;
+  const onTimeRate = doneWithDue.length ? Math.round((onTime / doneWithDue.length) * 100) : null;
+
+  // 상태별
+  const byStatus = STATUS_KEYS.map((k) => ({ label: STATUS[k].label, n: active().filter((r) => r.status === k).length, tone: k === 'done' ? 'ok' : '' }));
+  // 대상자별: 전체 건수와 진행 중 건수
+  const group = (list, key) => { const m = new Map(); list.forEach((r) => { const k = r[key] || '미입력'; m.set(k, (m.get(k) || 0) + 1); }); return m; };
+  const chAll = group(active(), 'channel'); const chOpen = group(open, 'channel');
+  const byChannel = [...chAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => ({ label: k, n, extra: [{ v: chOpen.get(k) || 0 }] }));
+  // 담당별: 진행 중 건수와 납기 지난 건수
+  const owOpen = group(open, 'owner'); const owOver = group(over, 'owner');
+  const byOwner = [...owOpen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k === '미입력' ? '미정' : k, n, extra: [{ v: owOver.get(k) || 0, cls: owOver.get(k) ? 'bad' : 'zero' }] }));
+  // 카테고리별 (카테고리를 쓰는 경우에만)
+  const hasCat = (S.settings.categories || []).length > 0 || active().some((r) => r.category);
+  const catAll = group(active(), 'category'); const catOpen = group(open, 'category');
+  const byCat = [...catAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k === '미입력' ? '미분류' : k, n, extra: [{ v: catOpen.get(k) || 0 }] }));
+  // 월별 추이: 최근 6개월의 접수(소통일 기준)와 완료(완료일 기준)
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const m = new Date(d.getFullYear(), d.getMonth() - i, 1); months.push(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`); }
+  const byMonth = months.map((m) => ({ label: `${Number(m.slice(5))}월`, n: all.filter((r) => (r.date || '').startsWith(m)).length, extra: [{ v: all.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(m)).length }] }));
+
   view.innerHTML = `
     ${demoBar()}
     <div class="summary">
@@ -435,9 +472,21 @@ function renderOverview(view) {
         <button class="s-cell" data-act="quick" data-q="donemonth"><span class="v">${doneMonth.length}</span><span class="k">이달 완료</span></button>
       </div>
     </div>
+    <div class="kpis">
+      <div class="kpi"><span class="k">전체 기록</span><span class="v">${active().length}<small>건</small></span></div>
+      <div class="kpi"><span class="k">완료율</span><span class="v">${active().length ? Math.round((active().filter((r) => r.status === 'done').length / active().length) * 100) : 0}<small>%</small></span></div>
+      <div class="kpi"><span class="k">평균 처리 기간</span><span class="v">${avgLead === null ? '-' : (Math.round(avgLead * 10) / 10)}<small>${avgLead === null ? '' : '일'}</small></span></div>
+      <div class="kpi"><span class="k">납기 준수율</span><span class="v">${onTimeRate === null ? '-' : onTimeRate}<small>${onTimeRate === null ? '' : '%'}</small></span></div>
+    </div>
     ${over.length ? `<section class="sec alert"><div class="sec-head"><h3>납기가 지난 기록</h3><span class="cnt">${over.length}건</span></div>${listBlock(over, '', '')}</section>` : ''}
-    <section class="sec"><div class="sec-head"><h3>납기 임박</h3><span class="cnt">${SOON_DAYS}일 이내 ${soon.length}건</span></div>${listBlock(soon, '', '일주일 안에 납기가 돌아오는 기록이 없습니다.')}</section>
-    <section class="sec"><div class="sec-head"><h3>최근 소통</h3><button class="more" data-act="quick" data-q="all">전체 보기 ›</button></div>${listBlock(recent, '', `아직 기록이 없습니다.${canEdit() ? ' ＋ 입력에서 첫 기록을 남겨 보세요.' : ''}`)}</section>
+    <div class="stat-grid">
+      <section class="sec"><div class="sec-head"><h3>상태별</h3><span class="cnt">보관 제외</span></div>${statTable(['상태', '건수'], byStatus, '')}</section>
+      <section class="sec"><div class="sec-head"><h3>월별 추이</h3><span class="cnt">최근 6개월</span></div>${statTable(['월', '접수', '완료'], byMonth, '')}</section>
+      <section class="sec"><div class="sec-head"><h3>대상자별</h3></div>${statTable(['대상자', '전체', '진행 중'], byChannel, '아직 기록이 없습니다.')}</section>
+      <section class="sec"><div class="sec-head"><h3>F/up 담당별</h3><span class="cnt">진행 중인 기록</span></div>${statTable(['담당', '진행 중', '납기 지남'], byOwner, '진행 중인 기록이 없습니다.')}</section>
+      ${hasCat ? `<section class="sec"><div class="sec-head"><h3>카테고리별</h3></div>${statTable(['카테고리', '전체', '진행 중'], byCat, '아직 기록이 없습니다.')}</section>` : ''}
+    </div>
+    <div class="hint" style="margin-top:0">평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
     <div class="version">앱 ${APP_VERSION}</div>`;
 }
 function demoBar() {
