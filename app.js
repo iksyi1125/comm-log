@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.5';
+const APP_VERSION = '2026.12.18.6';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -612,13 +612,14 @@ function renderForm(view, rec) {
   const cats = S.settings.categories || [];
   const catList = r.category && !cats.includes(r.category) ? [...cats, r.category] : cats;
   const etc = !!r.channel && !TARGETS.includes(r.channel);
-  const owners = [...new Set([...S.members.map((m) => m.name).filter(Boolean), ...S.records.map((x) => x.owner).filter(Boolean)])].slice(0, 50);
+  const ownerNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+  const ownerEtc = !!r.owner && !ownerNames.includes(r.owner);
   view.innerHTML = `
     <form id="recForm" class="form-wrap" autocomplete="off">
       ${demoBar()}
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자</span>
-        <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickTarget" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickTarget" data-v="__etc">기타</button></div>
+        <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="__etc">기타</button></div>
         <input class="input" id="f-channel-etc" value="${esc(etc ? (r.channel === '기타' ? '' : r.channel) : '')}" placeholder="대상자를 직접 입력해 주세요" maxlength="200" style="margin-top:8px" ${etc ? '' : 'hidden'}>
         <input type="hidden" name="channel" value="${esc(etc ? '__etc' : r.channel)}">
       </div>
@@ -630,11 +631,14 @@ function renderForm(view, rec) {
       </div>
       <div class="field"><label for="f-due">납기일</label><input class="input" type="date" id="f-due" name="dueDate" value="${esc(r.dueDate)}">
         <div class="quick"><button type="button" data-act="dueQuick" data-v="0">없음</button><button type="button" data-act="dueQuick" data-v="3">3일 뒤</button><button type="button" data-act="dueQuick" data-v="7">1주 뒤</button><button type="button" data-act="dueQuick" data-v="14">2주 뒤</button><button type="button" data-act="dueQuick" data-v="30">한 달 뒤</button></div></div>
-      <div class="field"><label for="f-owner">F/up 담당</label><input class="input" id="f-owner" name="owner" list="dl-owner" value="${esc(r.owner)}" placeholder="이름" maxlength="100"></div>
+      <div class="field"><span class="lbl">F/up 담당</span>
+        <div class="chips" id="ownerChips">${ownerNames.map((n) => `<button type="button" class="chip ${r.owner === n ? 'on' : ''}" data-act="pickChoice" data-name="owner" data-v="${esc(n)}">${esc(n)}</button>`).join('')}<button type="button" class="chip ${ownerEtc ? 'on' : ''}" data-act="pickChoice" data-name="owner" data-v="__etc">기타</button></div>
+        <input class="input" id="f-owner-etc" value="${esc(ownerEtc ? r.owner : '')}" placeholder="담당자 이름을 직접 입력해 주세요" maxlength="100" style="margin-top:8px" ${ownerEtc ? '' : 'hidden'}>
+        <input type="hidden" name="owner" value="${esc(ownerEtc ? '__etc' : r.owner)}">
+      </div>
       <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
       <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
       ${!rec ? `<div class="field"><label for="f-fu">첫 F/up 내용 (선택)</label><textarea class="input" id="f-fu" name="firstFu" style="min-height:76px" placeholder="이미 진행한 조치가 있다면 적어 주세요" maxlength="5000"></textarea></div>` : ''}
-      <datalist id="dl-owner">${owners.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
       <div class="form-actions"><div class="btn-row">
         <button type="button" class="btn" data-act="cancelForm">취소</button>
         <button type="submit" class="btn primary grow" id="saveBtn">${rec ? '수정 저장' : '저장'}</button>
@@ -648,6 +652,7 @@ async function saveForm(rec) {
   const fd = new FormData($('#recForm'));
   const v = Object.fromEntries([...fd.entries()].map(([k, x]) => [k, String(x).trim()]));
   if (v.channel === '__etc') v.channel = ($('#f-channel-etc').value || '').trim() || '기타';
+  if (v.owner === '__etc') v.owner = ($('#f-owner-etc').value || '').trim();
   if (!v.date || !v.title) { toast('소통일과 요지는 꼭 적어 주세요.', true); return; }
   const data = {
     date: v.date, channel: v.channel, title: v.title, content: v.content, category: v.category,
@@ -806,8 +811,10 @@ const actions = {
   status(el) { S.filters.status = el.dataset.v; document.querySelectorAll('#statusSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   cat(el) { S.filters.cat = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   archived(el) { S.filters.archived = !S.filters.archived; el.classList.toggle('on', S.filters.archived); renderRecords($('#view'), parseRoute().id, true); },
-  pickTarget(el) {
-    const input = $('#recForm [name=channel]'); const etcBox = $('#f-channel-etc');
+  // 대상자, F/up 담당: 하나를 고르거나 '기타'를 눌러 직접 입력합니다. 같은 것을 다시 누르면 선택이 풀립니다.
+  pickChoice(el) {
+    const name = el.dataset.name;
+    const input = $(`#recForm [name=${name}]`); const etcBox = $(`#f-${name}-etc`);
     const off = el.classList.contains('on');
     el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el && !off));
     input.value = off ? '' : el.dataset.v;
