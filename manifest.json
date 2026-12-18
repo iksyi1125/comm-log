@@ -1,7 +1,7 @@
 {
-  "name": "노조 소통 기록",
+  "name": "소통기록",
   "short_name": "소통기록",
-  "description": "노동조합과의 소통 내용과 F/up 진행 상황을 기록합니다.",
+  "description": "소통 내용과 F/up 진행 상황을 기록합니다.",
   "lang": "ko",
   "start_url": "./#/overview",
   "scope": "./",

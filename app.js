@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.2';
+const APP_VERSION = '2026.12.18.3';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -209,12 +209,12 @@ function seedDemo() {
       { email: 'member1@example.com', name: '담당자 A', role: 'editor' },
       { email: 'member2@example.com', name: '담당자 B', role: 'viewer' },
     ],
-    settings: { categories: ['임금', '복리후생', '근무제도', '노경협의회', '기타'] },
+    settings: { categories: ['임금', '복리후생', '근무제도', '정기 협의회', '기타'] },
     logs: [],
     records: [
       base({ date: addDays(t, -12), channel: '사무국장', title: '하계휴양소 추가 확보 요청', content: '성수기 휴양소 배정 경쟁률이 높아 추가 확보를 요청함.\n- 동해권 1개소 추가 희망', category: '복리후생', priority: 'high', status: 'progress', dueDate: addDays(t, -3), owner: '담당자 A', followups: [fu(addDays(t, -9), '후보지 3곳 견적 요청함'), fu(addDays(t, -5), '견적 2곳 회신, 1곳 대기 중', 'member1@example.com', '담당자 A')] }),
       base({ date: addDays(t, -6), channel: '지부장', title: '교대조 휴게실 냉방 개선', content: '야간조 휴게실 냉방 불량 민원 전달받음.', category: '근무제도', status: 'received', dueDate: addDays(t, 2), owner: '담당자 B' }),
-      base({ date: addDays(t, -4), channel: '위원장', title: '분기 노경협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건 사전 공유 요청.', category: '노경협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
+      base({ date: addDays(t, -4), channel: '위원장', title: '분기 정기 협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건 사전 공유 요청.', category: '정기 협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
       base({ date: addDays(t, -20), channel: '사무장', title: '경조금 지급 기준 문의', content: '형제자매 경조금 지급 범위 문의.', category: '복리후생', status: 'done', dueDate: addDays(t, -15), owner: '담당자 A', completedAt: addDays(t, -16), followups: [fu(addDays(t, -16), '규정 발췌본 전달, 종결')] }),
       base({ date: addDays(t, -2), channel: '상근부장', title: '학자금 신청 일정 안내 요청', category: '복리후생', priority: 'low', status: 'received', dueDate: addDays(t, 14), owner: '담당자 B' }),
       base({ date: addDays(t, -30), channel: '현장 대의원', title: '작업복 교체 주기 단축 건의', category: '기타', status: 'hold', dueDate: addDays(t, -10), owner: '담당자 A', followups: [fu(addDays(t, -25), '예산 검토 필요하여 보류')] }),
@@ -261,7 +261,7 @@ function renderLoading(text = '불러오는 중') { gate(`<div class="spinner"><
 function renderLogin(err = '') {
   gate(`
     <div class="gate-emoji">🤝</div>
-    <h1>노조 소통 기록</h1>
+    <h1>소통기록</h1>
     <p>허용된 Google 계정으로만 들어올 수 있습니다.<br>회사에서 등록해 준 계정으로 로그인해 주세요.</p>
     ${err ? `<div class="note err" style="margin-bottom:12px">${esc(err)}</div>` : ''}
     <button class="btn dark" data-act="signin">${GOOGLE_G}Google 계정으로 로그인</button>
@@ -300,7 +300,7 @@ function renderShell() {
   root.innerHTML = `
   <div class="shell">
     <aside class="side">
-      <div class="brand"><img src="icons/icon-192.png" alt=""><div><b>노조 소통 기록</b><span>소통 · F/up 관리</span></div></div>
+      <div class="brand"><img src="icons/icon-192.png" alt=""><div><b>소통기록</b><span>소통 · F/up 관리</span></div></div>
       ${canEdit() ? `<button class="btn primary new" data-go="#/new">＋ 새 기록</button>` : ''}
       <nav class="side-nav">
         ${nav.filter((n) => n.key !== 'new').map((n) => `<button data-go="#/${n.key}" data-nav="${n.key}">${n.icon}<span>${n.label}</span>${n.key === 'overview' ? '<span class="sbadge" id="sideBadge" hidden></span>' : ''}</button>`).join('')}
@@ -956,7 +956,7 @@ async function exportExcel(scope) {
       등록자: nameOf(r.createdBy), 등록일시: stamp(r.createdAt), 최종수정: stamp(r.updatedAt),
     };
   });
-  const fname = `노조소통기록_${today().replace(/-/g, '')}`;
+  const fname = `소통기록_${today().replace(/-/g, '')}`;
   try {
     if (!window.XLSX) await loadScript('vendor/xlsx.mini.min.js');
     const ws = XLSX.utils.json_to_sheet(rows);
