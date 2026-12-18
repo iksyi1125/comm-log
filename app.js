@@ -1,0 +1,1061 @@
+import { firebaseConfig } from './firebase-config.js';
+
+const APP_VERSION = '2026.12.18.2';
+const STATUS = {
+  received: { label: '접수' },
+  progress: { label: '진행 중' },
+  hold: { label: '보류' },
+  done: { label: '완료' },
+};
+const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
+const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
+const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
+const SOON_DAYS = 7;
+const TARGETS = ['위원장', '지부장', '사무국장', '사무장', '상근부장'];
+
+const params = new URLSearchParams(location.search);
+const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+const useEmulator = params.has('emulator') && isLocalHost;
+const isConfigured = !!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId);
+const DEMO = !useEmulator && (!isConfigured || params.has('demo'));
+const pcMQ = matchMedia('(min-width:1024px)');
+
+// ──────────────────────────────────────────────────────────────
+// 공통 도우미
+// ──────────────────────────────────────────────────────────────
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const daysBetween = (from, to) => Math.round((new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00')) / 86400000);
+const shortDate = (s) => (s ? `${Number(s.slice(5, 7))}.${Number(s.slice(8, 10))}` : '');
+const fullDate = (s) => {
+  if (!s) return '';
+  const d = new Date(s + 'T00:00:00');
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}(${'일월화수목금토'[d.getDay()]})`;
+};
+const toDate = (v) => (!v ? null : v.toDate ? v.toDate() : new Date(v));
+const stamp = (v) => {
+  const d = toDate(v);
+  return d ? `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+};
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+const ICON = {
+  overview: '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="1.5"/><rect x="13.5" y="11" width="7" height="9.5" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+  records: '<svg viewBox="0 0 24 24"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M7.5 9h9M7.5 12.5h6"/></svg>',
+  add: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 6.5h4.5M16 10.5h4.5M17.5 14.5h3"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
+  meet: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16.5V20"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+};
+const GOOGLE_G = '<svg class="g-logo" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
+// ──────────────────────────────────────────────────────────────
+// 데이터 계층: Firebase 또는 미리보기(이 기기 저장)
+// ──────────────────────────────────────────────────────────────
+async function createFirebaseDB() {
+  const fb = await import('./vendor/firebase.js');
+  const cfg = useEmulator && !isConfigured
+    ? { apiKey: 'demo-key', authDomain: 'localhost', projectId: 'demo-unionlog', appId: 'demo' }
+    : firebaseConfig;
+  const app = fb.initializeApp(cfg);
+  const auth = fb.getAuth(app);
+  let db;
+  try {
+    db = useEmulator
+      ? fb.initializeFirestore(app, {})
+      : fb.initializeFirestore(app, { localCache: fb.persistentLocalCache({ tabManager: fb.persistentMultipleTabManager() }) });
+  } catch (e) {
+    db = fb.initializeFirestore(app, {});
+  }
+  if (useEmulator) {
+    fb.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    fb.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+  const unsubs = [];
+  const meta = () => ({ updatedBy: S.me.email, updatedAt: fb.serverTimestamp() });
+  const api = {
+    kind: 'firebase',
+    onAuth(cb) {
+      fb.getRedirectResult(auth).catch((e) => toast(loginErrorText(e), true));
+      fb.onAuthStateChanged(auth, (u) => cb(u ? { email: (u.email || '').toLowerCase(), name: u.displayName || '', photo: u.photoURL || '' } : null));
+    },
+    async signIn() {
+      const p = new fb.GoogleAuthProvider();
+      p.setCustomParameters({ prompt: 'select_account' });
+      try {
+        await fb.signInWithPopup(auth, p);
+      } catch (e) {
+        if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported'].includes(e.code)) {
+          await fb.signInWithRedirect(auth, p);
+        } else throw e;
+      }
+    },
+    signOut() { unsubs.splice(0).forEach((u) => u()); return fb.signOut(auth); },
+    async getMe(email) {
+      const s = await fb.getDoc(fb.doc(db, 'members', email));
+      return s.exists() ? { email, ...s.data() } : null;
+    },
+    subRecords(cb, err) {
+      unsubs.push(fb.onSnapshot(fb.collection(db, 'records'), { includeMetadataChanges: true }, (snap) => {
+        cb(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })), {
+          fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites,
+        });
+      }, err));
+    },
+    subMembers(cb, err) {
+      unsubs.push(fb.onSnapshot(fb.collection(db, 'members'), (snap) => cb(snap.docs.map((d) => ({ email: d.id, ...d.data() }))), err));
+    },
+    subSettings(cb, err) {
+      unsubs.push(fb.onSnapshot(fb.doc(db, 'config', 'settings'), (s) => cb(s.exists() ? s.data() : { categories: [] }), err));
+    },
+    async addRecord(data) {
+      const ref = fb.doc(fb.collection(db, 'records'));
+      await fb.setDoc(ref, { ...data, createdBy: S.me.email, createdAt: fb.serverTimestamp(), ...meta() });
+      return ref.id;
+    },
+    updateRecord(id, patch) { return fb.updateDoc(fb.doc(db, 'records', id), { ...patch, ...meta() }); },
+    deleteRecord(id) { return fb.deleteDoc(fb.doc(db, 'records', id)); },
+    addLog(recordId, action, summary) {
+      return fb.addDoc(fb.collection(db, 'logs'), { recordId, action, summary: String(summary).slice(0, 1000), by: S.me.email, byName: (S.me.name || '').slice(0, 40), at: fb.serverTimestamp() });
+    },
+    async getLogs(recordId) {
+      const snap = await fb.getDocs(fb.query(fb.collection(db, 'logs'), fb.where('recordId', '==', recordId)));
+      return snap.docs.map((d) => d.data({ serverTimestamps: 'estimate' }));
+    },
+    setMember(email, { name, role }) {
+      return fb.setDoc(fb.doc(db, 'members', email), { name, role, ...meta() });
+    },
+    deleteMember(email) { return fb.deleteDoc(fb.doc(db, 'members', email)); },
+    saveSettings(data) { return fb.setDoc(fb.doc(db, 'config', 'settings'), { ...data, ...meta() }); },
+  };
+  if (useEmulator) {
+    // 로컬 시험용: 에뮬레이터에서만 가짜 Google 계정으로 로그인합니다.
+    window.__testSignIn = async (email) => {
+      const cred = fb.GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true, name: email.split('@')[0] }));
+      await fb.signInWithCredential(auth, cred);
+    };
+  }
+  return api;
+}
+
+function createDemoDB() {
+  const KEY = 'unionlog-demo-v2';
+  const listeners = { records: [], members: [], settings: [] };
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(KEY)); } catch (e) { data = null; }
+  if (!data) data = seedDemo();
+  const save = () => {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    setTimeout(() => {
+      listeners.records.forEach((cb) => cb(data.records.map((r) => ({ ...r })), { fromCache: false, pending: false }));
+      listeners.members.forEach((cb) => cb(data.members.map((m) => ({ ...m }))));
+      listeners.settings.forEach((cb) => cb({ ...data.settings }));
+    }, 0);
+  };
+  const now = () => new Date().toISOString();
+  const demoUser = { email: 'demo@example.com', name: '미리보기 사용자', photo: '' };
+  return {
+    kind: 'demo',
+    onAuth(cb) { setTimeout(() => cb(localStorage.getItem(KEY + '-out') ? null : demoUser), 0); },
+    async signIn() { localStorage.removeItem(KEY + '-out'); location.reload(); },
+    async signOut() { localStorage.setItem(KEY + '-out', '1'); location.reload(); },
+    async getMe(email) { const m = data.members.find((x) => x.email === email); return m ? { ...m } : null; },
+    subRecords(cb) { listeners.records.push(cb); cb(data.records.map((r) => ({ ...r })), { fromCache: false, pending: false }); },
+    subMembers(cb) { listeners.members.push(cb); cb(data.members.map((m) => ({ ...m }))); },
+    subSettings(cb) { listeners.settings.push(cb); cb({ ...data.settings }); },
+    async addRecord(rec) {
+      const id = uid();
+      data.records.push({ id, ...rec, createdBy: S.me.email, createdAt: now(), updatedBy: S.me.email, updatedAt: now() });
+      save(); return id;
+    },
+    async updateRecord(id, patch) {
+      const r = data.records.find((x) => x.id === id);
+      if (r) Object.assign(r, patch, { updatedBy: S.me.email, updatedAt: now() });
+      save();
+    },
+    async deleteRecord(id) { data.records = data.records.filter((x) => x.id !== id); save(); },
+    async addLog(recordId, action, summary) {
+      data.logs.push({ recordId, action, summary, by: S.me.email, byName: S.me.name, at: now() }); save();
+    },
+    async getLogs(recordId) { return data.logs.filter((l) => l.recordId === recordId); },
+    async setMember(email, { name, role }) {
+      const m = data.members.find((x) => x.email === email);
+      if (m) Object.assign(m, { name, role }); else data.members.push({ email, name, role });
+      save();
+    },
+    async deleteMember(email) { data.members = data.members.filter((m) => m.email !== email); save(); },
+    async saveSettings(s) { data.settings = { ...s }; save(); },
+  };
+}
+
+function seedDemo() {
+  const t = today();
+  const fu = (d, text, by = 'demo@example.com', byName = '미리보기 사용자') => ({ id: uid(), date: d, text, by, byName, at: new Date().toISOString() });
+  const base = (o) => ({
+    id: uid(), channel: '', content: '', category: '', priority: 'normal', status: 'received', dueDate: '', owner: '',
+    followups: [], archived: false, completedAt: '', createdBy: 'demo@example.com', createdAt: new Date().toISOString(),
+    updatedBy: 'demo@example.com', updatedAt: new Date().toISOString(), ...o,
+  });
+  return {
+    members: [
+      { email: 'demo@example.com', name: '미리보기 사용자', role: 'admin' },
+      { email: 'member1@example.com', name: '담당자 A', role: 'editor' },
+      { email: 'member2@example.com', name: '담당자 B', role: 'viewer' },
+    ],
+    settings: { categories: ['임금', '복리후생', '근무제도', '노경협의회', '기타'] },
+    logs: [],
+    records: [
+      base({ date: addDays(t, -12), channel: '사무국장', title: '하계휴양소 추가 확보 요청', content: '성수기 휴양소 배정 경쟁률이 높아 추가 확보를 요청함.\n- 동해권 1개소 추가 희망', category: '복리후생', priority: 'high', status: 'progress', dueDate: addDays(t, -3), owner: '담당자 A', followups: [fu(addDays(t, -9), '후보지 3곳 견적 요청함'), fu(addDays(t, -5), '견적 2곳 회신, 1곳 대기 중', 'member1@example.com', '담당자 A')] }),
+      base({ date: addDays(t, -6), channel: '지부장', title: '교대조 휴게실 냉방 개선', content: '야간조 휴게실 냉방 불량 민원 전달받음.', category: '근무제도', status: 'received', dueDate: addDays(t, 2), owner: '담당자 B' }),
+      base({ date: addDays(t, -4), channel: '위원장', title: '분기 노경협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건 사전 공유 요청.', category: '노경협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
+      base({ date: addDays(t, -20), channel: '사무장', title: '경조금 지급 기준 문의', content: '형제자매 경조금 지급 범위 문의.', category: '복리후생', status: 'done', dueDate: addDays(t, -15), owner: '담당자 A', completedAt: addDays(t, -16), followups: [fu(addDays(t, -16), '규정 발췌본 전달, 종결')] }),
+      base({ date: addDays(t, -2), channel: '상근부장', title: '학자금 신청 일정 안내 요청', category: '복리후생', priority: 'low', status: 'received', dueDate: addDays(t, 14), owner: '담당자 B' }),
+      base({ date: addDays(t, -30), channel: '현장 대의원', title: '작업복 교체 주기 단축 건의', category: '기타', status: 'hold', dueDate: addDays(t, -10), owner: '담당자 A', followups: [fu(addDays(t, -25), '예산 검토 필요하여 보류')] }),
+    ],
+  };
+}
+
+// ──────────────────────────────────────────────────────────────
+// 상태
+// ──────────────────────────────────────────────────────────────
+const S = {
+  db: null, user: null, me: null,
+  records: [], members: [], settings: { categories: [] },
+  loaded: false, sync: 'connecting',
+  filters: { q: '', status: 'open', cat: '', sort: 'due', archived: false, quick: '' },
+  meeting: false, installEvt: null, notifiedThisSession: false,
+  draft: { id: '', text: '', date: '' }, histOpen: '',
+};
+const canEdit = () => S.me && ['admin', 'editor'].includes(S.me.role);
+const isAdmin = () => S.me && S.me.role === 'admin';
+const nameOf = (email) => (S.members.find((m) => m.email === email) || {}).name || (email ? email.split('@')[0] : '');
+
+function dueInfo(r) {
+  if (!r.dueDate) return null;
+  if (r.status === 'done') return { cls: 'ok', text: '완료', days: null };
+  const d = daysBetween(today(), r.dueDate);
+  if (d < 0) return { cls: 'over', text: `${-d}일 지남`, days: d };
+  if (d === 0) return { cls: 'soon', text: '오늘 납기', days: 0 };
+  if (d <= SOON_DAYS) return { cls: 'soon', text: `D-${d}`, days: d };
+  return { cls: '', text: `D-${d}`, days: d };
+}
+const active = () => S.records.filter((r) => !r.archived);
+const openRecs = () => active().filter((r) => r.status !== 'done');
+const overdueRecs = () => openRecs().filter((r) => r.dueDate && r.dueDate < today()).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+const soonRecs = () => openRecs().filter((r) => r.dueDate && r.dueDate >= today() && daysBetween(today(), r.dueDate) <= SOON_DAYS).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+const lastFu = (r) => (r.followups || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || '').localeCompare(a.at || ''))[0];
+
+// ──────────────────────────────────────────────────────────────
+// 화면: 로그인, 권한 없음
+// ──────────────────────────────────────────────────────────────
+const root = $('#root');
+function gate(html) { root.innerHTML = `<div class="gate"><div class="gate-box">${html}</div></div>`; }
+function renderLoading(text = '불러오는 중') { gate(`<div class="spinner"></div><p>${esc(text)}</p>`); }
+function renderLogin(err = '') {
+  gate(`
+    <div class="gate-emoji">🤝</div>
+    <h1>노조 소통 기록</h1>
+    <p>허용된 Google 계정으로만 들어올 수 있습니다.<br>회사에서 등록해 준 계정으로 로그인해 주세요.</p>
+    ${err ? `<div class="note err" style="margin-bottom:12px">${esc(err)}</div>` : ''}
+    <button class="btn dark" data-act="signin">${GOOGLE_G}Google 계정으로 로그인</button>
+    <div class="gate-foot">앱 ${APP_VERSION}${DEMO ? ' · 미리보기 모드' : ''}</div>`);
+}
+function renderDenied(email, reason = '') {
+  gate(`
+    <div class="gate-emoji">🔒</div>
+    <h1>허용되지 않은 계정입니다</h1>
+    <p><span class="mail">${esc(email)}</span><br>이 계정은 사용자 명단에 없습니다. 관리자에게 이 이메일 주소를 명단에 추가해 달라고 요청해 주세요.</p>
+    ${reason ? `<div class="note err" style="margin-bottom:12px">${esc(reason)}</div>` : ''}
+    <button class="btn" data-act="signout">다른 계정으로 로그인</button>
+    <div class="gate-foot">앱 ${APP_VERSION}</div>`);
+}
+function loginErrorText(e) {
+  const map = {
+    'auth/popup-closed-by-user': '로그인 창이 닫혔습니다. 다시 시도해 주세요.',
+    'auth/cancelled-popup-request': '로그인 창이 닫혔습니다. 다시 시도해 주세요.',
+    'auth/unauthorized-domain': '이 주소가 Firebase의 승인된 도메인에 등록되지 않아 로그인할 수 없습니다. 설정 안내서 4단계를 확인해 주세요.',
+    'auth/network-request-failed': '네트워크에 연결하지 못해 로그인할 수 없습니다.',
+  };
+  return map[e && e.code] || `로그인하지 못했습니다. (${(e && (e.code || e.message)) || '알 수 없는 오류'})`;
+}
+
+// ──────────────────────────────────────────────────────────────
+// 앱 뼈대
+// ──────────────────────────────────────────────────────────────
+const NAV = [
+  { key: 'overview', label: '개요', icon: ICON.overview },
+  { key: 'records', label: '기록', icon: ICON.records },
+  { key: 'new', label: '입력', icon: ICON.add, editOnly: true },
+  { key: 'settings', label: '설정', icon: ICON.settings },
+];
+function renderShell() {
+  const nav = NAV.filter((n) => !n.editOnly || canEdit());
+  root.innerHTML = `
+  <div class="shell">
+    <aside class="side">
+      <div class="brand"><img src="icons/icon-192.png" alt=""><div><b>노조 소통 기록</b><span>소통 · F/up 관리</span></div></div>
+      ${canEdit() ? `<button class="btn primary new" data-go="#/new">＋ 새 기록</button>` : ''}
+      <nav class="side-nav">
+        ${nav.filter((n) => n.key !== 'new').map((n) => `<button data-go="#/${n.key}" data-nav="${n.key}">${n.icon}<span>${n.label}</span>${n.key === 'overview' ? '<span class="sbadge" id="sideBadge" hidden></span>' : ''}</button>`).join('')}
+      </nav>
+      <div class="side-foot"><b>${esc(S.me.name || S.user.name || S.me.email)}</b>${esc(ROLE[S.me.role] || '')} · 앱 ${APP_VERSION}</div>
+    </aside>
+    <div class="main">
+      <header class="topbar" id="topbar">
+        <h2 id="viewTitle">개요</h2>
+        <span class="sync-dot" id="syncDot" title="동기화 상태"></span>
+        <span class="sync-text" id="syncText" hidden></span>
+        <span class="sp"></span>
+        <button class="icon-btn" data-go="#/overview" title="납기 알림" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
+        <button class="icon-btn pc-only meet-btn" data-act="meeting" title="회의 모드 (글자 크게, 전체 화면)">${ICON.meet}</button>
+      </header>
+      <main class="wrap" id="view"></main>
+    </div>
+    <nav class="tabbar">
+      ${nav.map((n) => n.key === 'new'
+        ? `<button class="add-tab" data-go="#/new" data-nav="new"><span class="plus">${n.icon}</span><span>${n.label}</span></button>`
+        : `<button data-go="#/${n.key}" data-nav="${n.key}">${n.icon}<span>${n.label}</span>${n.key === 'overview' ? '<span class="tbadge" id="tabBadge" hidden></span>' : ''}</button>`).join('')}
+    </nav>
+    <div id="pageHost"></div>
+  </div>`;
+  window.addEventListener('scroll', onScroll, { passive: true });
+}
+function onScroll() { const t = $('#topbar'); if (t) t.classList.toggle('scrolled', scrollY > 4); }
+
+function updateChrome() {
+  const n = overdueRecs().length;
+  for (const id of ['bellBadge', 'tabBadge', 'sideBadge']) {
+    const el = $('#' + id);
+    if (el) { el.hidden = !n; el.textContent = n; }
+  }
+  const dot = $('#syncDot'); const txt = $('#syncText');
+  if (dot) {
+    dot.className = 'sync-dot ' + ({ ok: 'ok', pending: 'pending', error: 'err' }[S.sync] || '');
+    dot.title = { ok: '저장소와 연결됨', pending: '저장 중', error: '연결 오류', connecting: '연결 중', offline: '오프라인' }[S.sync] || '';
+  }
+  if (txt) {
+    txt.hidden = !['error', 'offline'].includes(S.sync);
+    txt.textContent = S.sync === 'offline' ? '오프라인: 연결되면 자동 저장' : '저장소에 연결하지 못했습니다';
+  }
+}
+
+// ──────────────────────────────────────────────────────────────
+// 라우팅
+// ──────────────────────────────────────────────────────────────
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  return { name: parts[0] || 'overview', id: parts[1] || '' };
+}
+let lastRouteKey = '';
+function route(force = false) {
+  if (!S.me) return;
+  const r = parseRoute();
+  const key = r.name + '/' + r.id;
+  const changed = key !== lastRouteKey;
+  const prevName = lastRouteKey.split('/')[0];
+  // 입력 중인 화면은 데이터가 바뀌어도 다시 그리지 않습니다.
+  if (!changed && !force && (r.name === 'new' || r.name === 'edit')) return;
+  lastRouteKey = key;
+  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === (r.name === 'edit' ? 'new' : r.name)));
+  const titles = { overview: '개요', records: '소통 기록', new: '새 기록', edit: '기록 수정', settings: '설정' };
+  $('#viewTitle').textContent = titles[r.name] || '개요';
+  const view = $('#view');
+  const host = $('#pageHost');
+  if (r.name === 'records') {
+    const sameList = !changed && view.dataset.view === 'records';
+    renderRecords(view, r.id, sameList);
+  } else {
+    host.innerHTML = '';
+    document.body.style.overflow = '';
+    if (r.name === 'new') renderForm(view, null);
+    else if (r.name === 'edit') renderForm(view, S.records.find((x) => x.id === r.id));
+    else if (r.name === 'settings') renderSettings(view);
+    else renderOverview(view);
+  }
+  if (changed && !(r.name === 'records' && (r.id || prevName === 'records'))) scrollTo(0, 0);
+  if (changed && r.name === 'records' && r.id && pcMQ.matches) $('tr.sel')?.scrollIntoView({ block: 'nearest' });
+  updateChrome();
+}
+
+// ──────────────────────────────────────────────────────────────
+// 개요
+// ──────────────────────────────────────────────────────────────
+function itemHTML(r, opts = {}) {
+  const due = dueInfo(r);
+  const lf = lastFu(r);
+  const sel = opts.selected === r.id;
+  return `<button class="item${sel ? ' sel' : ''}${r.archived ? ' archived' : ''}" data-go="#/records/${r.id}">
+    <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}
+      <span class="rt"><span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span></div>
+    <div class="item-title">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}</div>
+    <div class="item-sub">${r.owner ? `F/up ${esc(r.owner)}` : 'F/up 담당 미정'}${r.dueDate ? ` · 납기 ${shortDate(r.dueDate)}` : ''}${lf ? ` · <span class="fu">${shortDate(lf.date)} ${esc(lf.text.split('\n')[0].slice(0, 60))}</span>` : ''}</div>
+  </button>`;
+}
+const oneLine = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n) + '…' : x; };
+function rowHTML(r, selId) {
+  const due = dueInfo(r); const lf = lastFu(r); const sel = selId === r.id;
+  return `<tr class="${sel ? 'sel' : ''}${r.archived ? ' archived' : ''}" data-go="${sel ? '#/records' : `#/records/${r.id}`}">
+    <td class="d">${shortDate(r.date)}</td><td class="nw">${esc(r.channel)}</td><td class="nw">${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</td>
+    <td class="t">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}${r.content ? `<div class="snip">${esc(oneLine(r.content, 140))}</div>` : ''}</td>
+    <td class="nw"><span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span></td>
+    <td class="nw">${r.dueDate ? `${shortDate(r.dueDate)} ${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-faint)">-</span>'}</td>
+    <td class="nw">${esc(r.owner)}</td><td class="fu">${lf ? `<b class="num">${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</td></tr>${sel ? '<tr class="expand"><td colspan="8"><div id="inlineDetail"></div></td></tr>' : ''}`;
+}
+// 휴대폰에서는 목록(list), PC에서는 가로로 넓은 표(grid)가 보입니다.
+function listBlock(list, selId, emptyText) {
+  return `<div class="list cards">${list.length ? list.map((r) => itemHTML(r, { selected: selId })).join('') : `<div class="empty">${emptyText}</div>`}</div>
+    <table class="grid"><thead><tr><th>소통일</th><th>대상자</th><th>카테고리</th><th>요지 / 내용</th><th>상태</th><th>납기</th><th>F/up 담당</th><th>최근 F/up</th></tr></thead>
+      <tbody>${list.length ? list.map((r) => rowHTML(r, selId)).join('') : `<tr class="none"><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody></table>`;
+}
+
+function renderOverview(view) {
+  view.dataset.view = 'overview';
+  const open = openRecs(); const over = overdueRecs(); const soon = soonRecs();
+  const month = today().slice(0, 7);
+  const doneMonth = active().filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(month));
+  const recent = active().slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 8);
+  const d = new Date();
+  view.innerHTML = `
+    ${demoBar()}
+    <div class="summary">
+      <div class="s-head"><b>현황</b><span>${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 기준</span></div>
+      <div class="s-grid">
+        <button class="s-cell" data-act="quick" data-q="open"><span class="v">${open.length}</span><span class="k">진행 중</span></button>
+        <button class="s-cell ${over.length ? 'alert' : ''}" data-act="quick" data-q="over"><span class="v">${over.length}</span><span class="k">납기 지남</span></button>
+        <button class="s-cell ${soon.length ? 'warn' : ''}" data-act="quick" data-q="soon"><span class="v">${soon.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></button>
+        <button class="s-cell" data-act="quick" data-q="donemonth"><span class="v">${doneMonth.length}</span><span class="k">이달 완료</span></button>
+      </div>
+    </div>
+    ${over.length ? `<section class="sec alert"><div class="sec-head"><h3>납기가 지난 기록</h3><span class="cnt">${over.length}건</span></div>${listBlock(over, '', '')}</section>` : ''}
+    <section class="sec"><div class="sec-head"><h3>납기 임박</h3><span class="cnt">${SOON_DAYS}일 이내 ${soon.length}건</span></div>${listBlock(soon, '', '일주일 안에 납기가 돌아오는 기록이 없습니다.')}</section>
+    <section class="sec"><div class="sec-head"><h3>최근 소통</h3><button class="more" data-act="quick" data-q="all">전체 보기 ›</button></div>${listBlock(recent, '', `아직 기록이 없습니다.${canEdit() ? ' ＋ 입력에서 첫 기록을 남겨 보세요.' : ''}`)}</section>
+    <div class="version">앱 ${APP_VERSION}</div>`;
+}
+function demoBar() {
+  return DEMO ? '<div class="demo-bar">미리보기 모드입니다. Firebase를 연결하기 전이라 예시 데이터가 이 기기에만 저장됩니다.</div>' : '';
+}
+
+// ──────────────────────────────────────────────────────────────
+// 기록 목록 + 상세
+// ──────────────────────────────────────────────────────────────
+function filtered() {
+  const f = S.filters; const t = today();
+  let list = S.records.filter((r) => (f.archived ? r.archived : !r.archived));
+  if (f.quick === 'over') list = list.filter((r) => r.status !== 'done' && r.dueDate && r.dueDate < t);
+  else if (f.quick === 'soon') list = list.filter((r) => r.status !== 'done' && r.dueDate && r.dueDate >= t && daysBetween(t, r.dueDate) <= SOON_DAYS);
+  else if (f.quick === 'donemonth') list = list.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(t.slice(0, 7)));
+  if (f.status === 'open') list = list.filter((r) => r.status !== 'done');
+  else if (f.status !== 'all') list = list.filter((r) => r.status === f.status);
+  if (f.cat) list = list.filter((r) => (f.cat === '__none' ? !r.category : r.category === f.cat));
+  if (f.q.trim()) {
+    const q = f.q.trim().toLowerCase();
+    list = list.filter((r) => [r.title, r.content, r.channel, r.owner, r.category, ...(r.followups || []).map((x) => x.text)].join(' ').toLowerCase().includes(q));
+  }
+  const by = {
+    due: (a, b) => (a.status === 'done') - (b.status === 'done') || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || (b.date || '').localeCompare(a.date || ''),
+    date: (a, b) => (b.date || '').localeCompare(a.date || ''),
+    updated: (a, b) => (toDate(b.updatedAt) || 0) - (toDate(a.updatedAt) || 0),
+  }[f.sort];
+  return list.sort(by);
+}
+const QUICK_LABEL = { over: '납기 지남', soon: `${SOON_DAYS}일 내 납기`, donemonth: '이번 달 완료' };
+
+function renderRecords(view, selId, keepToolbar) {
+  const f = S.filters;
+  let sel = selId ? S.records.find((r) => r.id === selId) : null;
+  let list = filtered();
+  // 선택한 기록이 현재 조건에 걸러져 있으면 조건을 풀어서 보이게 합니다.
+  if (sel && !list.includes(sel)) {
+    Object.assign(f, { quick: '', status: 'all', cat: '', q: '', archived: !!sel.archived });
+    list = filtered(); keepToolbar = false;
+  }
+  const pc = pcMQ.matches;
+  const cats = S.settings.categories || [];
+  const active0 = document.activeElement;
+  const focusId = active0 && ['fuText', 'fuDate'].includes(active0.id) ? active0.id : '';
+  const caret = focusId === 'fuText' ? [active0.selectionStart, active0.selectionEnd] : null;
+  const listHTML = `
+    ${f.quick ? `<div class="filter-sum">바로 보기: <b>${QUICK_LABEL[f.quick]}</b> ${list.length}건<button data-act="clearQuick">해제</button></div>` : ''}
+    ${listBlock(list, selId, '조건에 맞는 기록이 없습니다.')}`;
+
+  if (keepToolbar && $('#recList')) {
+    $('#recList').innerHTML = listHTML;
+    $('#recCount').textContent = `${list.length}건`;
+  } else {
+    view.dataset.view = 'records';
+    view.innerHTML = `
+      ${demoBar()}
+      <div class="toolbar">
+        <div class="search">${ICON.search}<input class="input" id="q" type="search" placeholder="요지, 내용, 대상자, F/up 검색" value="${esc(f.q)}"></div>
+        <div class="seg" id="statusSeg">${[['open', '미완료'], ['all', '전체'], ...STATUS_KEYS.map((k) => [k, STATUS[k].label])].map(([k, l]) => `<button data-act="status" data-v="${k}" class="${f.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${cats.length ? `<div class="chips scroll"><button class="chip sub ${!f.cat ? 'on' : ''}" data-act="cat" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip sub ${f.cat === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}<button class="chip sub ${f.cat === '__none' ? 'on' : ''}" data-act="cat" data-v="__none">미분류</button></div>` : ''}
+        <div class="tool-row">
+          <select class="input" id="sort"><option value="due">납기 빠른 순</option><option value="date">소통일 최신순</option><option value="updated">최근 수정순</option></select>
+          <button class="chip ${f.archived ? 'on' : ''}" data-act="archived">보관함</button>
+          <span class="sp"></span>
+          <span class="num" id="recCount" style="font-size:12px;color:var(--text-4);font-weight:700">${list.length}건</span>
+          <button class="btn sm soft" data-act="export" data-scope="filtered">엑셀</button>
+        </div>
+      </div>
+      <div id="recList">${listHTML}</div>`;
+    $('#sort').value = f.sort;
+    $('#q').addEventListener('input', (e) => { S.filters.q = e.target.value; renderRecords(view, parseRoute().id, true); });
+    $('#sort').addEventListener('change', (e) => { S.filters.sort = e.target.value; renderRecords(view, parseRoute().id, true); });
+  }
+
+  const host = $('#pageHost');
+  if (pc) {
+    // PC: 선택한 줄 바로 아래로 상세와 F/up 작성란이 펼쳐집니다.
+    host.innerHTML = ''; document.body.style.overflow = '';
+    const inline = $('#inlineDetail');
+    if (sel && inline) renderDetail(inline, sel, true);
+  } else if (selId && sel) {
+    let page = $('.page', host);
+    if (!page) { host.innerHTML = '<div class="page" id="detailPage"></div>'; page = $('.page', host); document.body.style.overflow = 'hidden'; }
+    renderDetail(page, sel, false);
+  } else {
+    host.innerHTML = ''; document.body.style.overflow = '';
+  }
+  if (focusId) {
+    const el = $('#' + focusId);
+    if (el) { el.focus(); if (caret) el.setSelectionRange(caret[0], caret[1]); }
+  }
+}
+
+function renderDetail(el, r, wide) {
+  // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
+  const draft = S.draft.id === r.id ? S.draft : { text: '', date: today() };
+  const histOpen = S.histOpen === r.id;
+  const scroll = el.scrollTop;
+  const due = dueInfo(r);
+  const editable = canEdit() && !r.archived;
+  const fus = (r.followups || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || '').localeCompare(a.at || ''));
+  const statusSeg = editable ? `<div class="seg ${wide ? '' : 'full'}">${STATUS_KEYS.map((k) => `<button data-act="setStatus" data-id="${r.id}" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div>` : '';
+  const actions = `${editable ? `<button class="btn ${wide ? 'sm' : 'grow'}" data-go="#/edit/${r.id}">수정</button>` : ''}
+    ${canEdit() ? `<button class="btn ${wide ? 'sm' : ''}" data-act="archive" data-id="${r.id}">${r.archived ? '보관 해제' : '보관'}</button>` : ''}
+    ${isAdmin() ? `<button class="btn danger ${wide ? 'sm' : ''}" data-act="delete" data-id="${r.id}">삭제</button>` : ''}`;
+  const info = `<div class="info-box">
+      ${wide ? `<div class="info-row"><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
+      <div class="info-row"><span class="k">대상자</span><span class="v">${esc(r.channel) || '<span style="color:var(--text-4)">미입력</span>'}</span></div>` : ''}
+      <div class="info-row"><span class="k">납기일</span><span class="v">${r.dueDate ? `${fullDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-4)">없음</span>'}</span></div>
+      <div class="info-row"><span class="k">F/up 담당</span><span class="v">${esc(r.owner) || '<span style="color:var(--text-4)">미정</span>'}</span></div>
+      <div class="info-row"><span class="k">중요도</span><span class="v ${r.priority === 'high' ? 'pri-high' : ''}">${PRIORITY[r.priority || 'normal']}</span></div>
+      ${r.category && wide ? `<div class="info-row"><span class="k">카테고리</span><span class="v">${esc(r.category)}</span></div>` : ''}
+      ${r.completedAt ? `<div class="info-row"><span class="k">완료일</span><span class="v">${fullDate(r.completedAt)}</span></div>` : ''}
+    </div>`;
+  const fuBlock = `<div class="card">
+      ${editable ? `<div class="fu-form">
+        <div class="fu-line"><input class="input" type="date" id="fuDate" value="${esc(draft.date)}" aria-label="F/up 날짜"></div>
+        <textarea class="input" id="fuText" placeholder="진행한 내용을 적어 주세요" aria-label="F/up 내용">${esc(draft.text)}</textarea>
+        <button class="btn primary" data-act="addFu" data-id="${r.id}">추가</button>
+      </div>` : ''}
+      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b><span>${esc(x.byName || nameOf(x.by))}</span>${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
+    </div>`;
+  const hist = `<div class="card"><details class="hist" ${histOpen ? 'open' : ''}><summary>변경 이력</summary><ul class="hist-list" id="histList"><li>불러오는 중</li></ul></details></div>`;
+  const foot = `<div class="d-foot">등록 ${esc(nameOf(r.createdBy))} · ${stamp(r.createdAt)}${wide ? ' / ' : '<br>'}최종 수정 ${esc(nameOf(r.updatedBy))} · ${stamp(r.updatedAt)}</div>`;
+
+  if (wide) {
+    el.innerHTML = `<div class="detail wide">
+      <div class="w-head">${statusSeg}${r.archived ? '<span class="tag">보관됨</span>' : ''}<span class="sp"></span>${actions}<button class="btn sm" data-go="#/records">접기</button></div>
+      <div class="w-grid">
+        <div><div class="eyebrow">내용</div><div class="card"><div class="body-text">${r.content ? esc(r.content) : '<span style="color:var(--text-4)">상세 내용이 없습니다.</span>'}</div></div>${info}${hist}${foot}</div>
+        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}</div>
+      </div></div>`;
+  } else {
+    el.innerHTML = `
+    <div class="page-top"><button class="back" data-act="back">${ICON.back}뒤로</button></div>
+    <div class="detail">
+      <div class="d-hero">
+        <div class="chips-line"><span class="st st-${r.status}">${STATUS[r.status]?.label}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}${r.priority === 'high' ? '<span class="tag">중요</span>' : ''}${r.archived ? '<span class="tag">보관됨</span>' : ''}</div>
+        <h3>${esc(r.title)}</h3>
+        <div class="meta"><b>${fullDate(r.date)}</b>${r.channel ? ` · 대상자 ${esc(r.channel)}` : ''}</div>
+      </div>
+      ${statusSeg ? `<div style="margin-bottom:13px">${statusSeg}</div>` : ''}
+      ${info}
+      ${r.content ? `<div class="eyebrow">내용</div><div class="card"><div class="body-text">${esc(r.content)}</div></div>` : ''}
+      <div class="eyebrow">F/UP 내역 · ${fus.length}건</div>
+      ${fuBlock}
+      <div class="btn-row" style="margin:4px 0 13px">${actions}</div>
+      ${hist}${foot}
+    </div>`;
+  }
+  el.scrollTop = scroll;
+  const det = el.querySelector('details.hist');
+  det.addEventListener('toggle', () => { S.histOpen = det.open ? r.id : ''; if (det.open) loadHistory(r.id, el); });
+  if (det.open) loadHistory(r.id, el);
+}
+async function loadHistory(id, el) {
+  const ul = el.querySelector('#histList');
+  try {
+    const logs = (await S.db.getLogs(id)).sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0));
+    ul.innerHTML = logs.length ? logs.map((l) => `<li><b>${esc(l.byName || nameOf(l.by))}</b> · ${stamp(l.at)}<br>${esc(l.summary)}</li>`).join('') : '<li>이력이 없습니다.</li>';
+  } catch (e) { ul.innerHTML = '<li>이력을 불러오지 못했습니다.</li>'; }
+}
+
+// ──────────────────────────────────────────────────────────────
+// 입력·수정
+// ──────────────────────────────────────────────────────────────
+function renderForm(view, rec) {
+  view.dataset.view = 'form';
+  if (!canEdit()) { view.innerHTML = '<div class="empty">열람자는 기록을 작성할 수 없습니다.</div>'; return; }
+  if (location.hash.startsWith('#/edit') && !rec) { view.innerHTML = '<div class="empty">기록을 찾을 수 없습니다.</div>'; return; }
+  const r = rec || { date: today(), channel: '', title: '', content: '', category: '', priority: 'normal', status: 'received', dueDate: '', owner: '' };
+  const cats = S.settings.categories || [];
+  const catList = r.category && !cats.includes(r.category) ? [...cats, r.category] : cats;
+  const etc = !!r.channel && !TARGETS.includes(r.channel);
+  const owners = [...new Set([...S.members.map((m) => m.name).filter(Boolean), ...S.records.map((x) => x.owner).filter(Boolean)])].slice(0, 50);
+  view.innerHTML = `
+    <form id="recForm" class="form-wrap" autocomplete="off">
+      ${demoBar()}
+      <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
+      <div class="field"><span class="lbl">대상자</span>
+        <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickTarget" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickTarget" data-v="__etc">기타</button></div>
+        <input class="input" id="f-channel-etc" value="${esc(etc ? (r.channel === '기타' ? '' : r.channel) : '')}" placeholder="대상자를 직접 입력해 주세요" maxlength="200" style="margin-top:8px" ${etc ? '' : 'hidden'}>
+        <input type="hidden" name="channel" value="${esc(etc ? '__etc' : r.channel)}">
+      </div>
+      <div class="field"><label for="f-title">요지 <span class="req">*</span></label><input class="input" id="f-title" name="title" value="${esc(r.title)}" placeholder="한 줄로 요약해 주세요" maxlength="200" required></div>
+      <div class="field"><label for="f-content">상세 내용</label><textarea class="input" id="f-content" name="content" placeholder="전달받은 내용, 요청 사항 등을 적어 주세요" maxlength="20000">${esc(r.content)}</textarea></div>
+      <div class="field"><span class="lbl">카테고리</span>
+        ${catList.length ? `<div class="chips" id="catChips"><button type="button" class="chip ${!r.category ? 'on' : ''}" data-act="pickCat" data-v="">없음</button>${catList.map((c) => `<button type="button" class="chip ${r.category === c ? 'on' : ''}" data-act="pickCat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : `<div class="hint" style="margin-top:0">${isAdmin() ? '설정 › 카테고리에서 항목을 추가하면 여기에서 고를 수 있습니다.' : '관리자가 카테고리를 정하면 여기에서 고를 수 있습니다.'}</div>`}
+        <input type="hidden" name="category" value="${esc(r.category)}">
+      </div>
+      <div class="field"><label for="f-due">납기일</label><input class="input" type="date" id="f-due" name="dueDate" value="${esc(r.dueDate)}">
+        <div class="quick"><button type="button" data-act="dueQuick" data-v="0">없음</button><button type="button" data-act="dueQuick" data-v="3">3일 뒤</button><button type="button" data-act="dueQuick" data-v="7">1주 뒤</button><button type="button" data-act="dueQuick" data-v="14">2주 뒤</button><button type="button" data-act="dueQuick" data-v="30">한 달 뒤</button></div></div>
+      <div class="field"><label for="f-owner">F/up 담당</label><input class="input" id="f-owner" name="owner" list="dl-owner" value="${esc(r.owner)}" placeholder="이름" maxlength="100"></div>
+      <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
+      <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
+      ${!rec ? `<div class="field"><label for="f-fu">첫 F/up 내용 (선택)</label><textarea class="input" id="f-fu" name="firstFu" style="min-height:76px" placeholder="이미 진행한 조치가 있다면 적어 주세요" maxlength="5000"></textarea></div>` : ''}
+      <datalist id="dl-owner">${owners.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+      <div class="form-actions"><div class="btn-row">
+        <button type="button" class="btn" data-act="cancelForm">취소</button>
+        <button type="submit" class="btn primary grow" id="saveBtn">${rec ? '수정 저장' : '저장'}</button>
+      </div></div>
+    </form>`;
+  $('#recForm').addEventListener('submit', (e) => { e.preventDefault(); saveForm(rec); });
+}
+
+const FIELD_LABEL = { date: '소통일', channel: '대상자', title: '요지', content: '내용', category: '카테고리', priority: '중요도', status: '상태', dueDate: '납기일', owner: 'F/up 담당' };
+async function saveForm(rec) {
+  const fd = new FormData($('#recForm'));
+  const v = Object.fromEntries([...fd.entries()].map(([k, x]) => [k, String(x).trim()]));
+  if (v.channel === '__etc') v.channel = ($('#f-channel-etc').value || '').trim() || '기타';
+  if (!v.date || !v.title) { toast('소통일과 요지는 꼭 적어 주세요.', true); return; }
+  const data = {
+    date: v.date, channel: v.channel, title: v.title, content: v.content, category: v.category,
+    priority: v.priority || 'normal', status: v.status || 'received', dueDate: v.dueDate, owner: v.owner,
+  };
+  const btn = $('#saveBtn'); btn.disabled = true;
+  try {
+    if (rec) {
+      if (data.status === 'done' && rec.status !== 'done') data.completedAt = today();
+      if (data.status !== 'done') data.completedAt = '';
+      const changed = Object.keys(FIELD_LABEL).filter((k) => (rec[k] || '') !== (data[k] || ''));
+      await S.db.updateRecord(rec.id, data);
+      if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => FIELD_LABEL[k]).join(', ')}`).catch(() => {});
+      toast('수정했습니다.');
+      location.hash = `#/records/${rec.id}`;
+    } else {
+      const followups = v.firstFu ? [{ id: uid(), date: v.date, text: v.firstFu, by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() }] : [];
+      const id = await S.db.addRecord({ ...data, followups, archived: false, completedAt: data.status === 'done' ? today() : '' });
+      S.db.addLog(id, 'create', `등록: ${data.title}`).catch(() => {});
+      toast('저장했습니다.');
+      location.hash = `#/records/${id}`;
+    }
+  } catch (e) {
+    console.error(e);
+    btn.disabled = false;
+    toast(saveErrorText(e), true);
+  }
+}
+function saveErrorText(e) {
+  if (e && e.code === 'permission-denied') return '저장할 권한이 없습니다. 관리자에게 등급을 확인해 주세요.';
+  return '저장하지 못했습니다. 네트워크 상태를 확인해 주세요.';
+}
+
+// ──────────────────────────────────────────────────────────────
+// 설정
+// ──────────────────────────────────────────────────────────────
+function renderSettings(view) {
+  view.dataset.view = 'settings';
+  const me = S.me; const u = S.user;
+  const notifState = !('Notification' in window) ? 'unsupported' : Notification.permission;
+  const members = S.members.slice().sort((a, b) => ['admin', 'editor', 'viewer'].indexOf(a.role) - ['admin', 'editor', 'viewer'].indexOf(b.role) || (a.name || '').localeCompare(b.name || ''));
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  // 다른 사람이 명단을 바꿔 화면이 다시 그려져도 입력하던 값은 유지합니다.
+  const keep = {};
+  if (view.dataset.view === 'settings') view.querySelectorAll('form [name]').forEach((el) => { keep[el.form.id + '/' + el.name] = el.value; });
+  const focusKey = document.activeElement && document.activeElement.form && view.contains(document.activeElement) ? document.activeElement.form.id + '/' + document.activeElement.name : '';
+  view.innerHTML = `
+    <div class="narrow">
+      ${demoBar()}
+      <div class="card"><div class="me-line">
+        <div class="avatar">${u.photo ? `<img src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : esc((me.name || me.email)[0])}</div>
+        <div class="who"><b>${esc(me.name || u.name)}</b><span>${esc(me.email)} · ${ROLE[me.role]}</span></div>
+        <button class="btn sm" data-act="signout">로그아웃</button>
+      </div></div>
+
+      <div class="eyebrow">알림</div>
+      <div class="card">
+        <div class="tip" style="margin-bottom:12px">앱을 열 때 납기가 지난 기록이 있으면 화면 위쪽 종 모양 아이콘과 개요 화면에 빨간색으로 표시합니다. 이 기기에서 알림을 허용하면 앱 아이콘 배지와 알림 창으로도 알려 드립니다. 앱을 열지 않은 상태에서 받는 알림은 아직 지원하지 않습니다.</div>
+        ${notifState === 'granted' ? '<div class="note info">이 기기에서 알림을 받도록 설정되어 있습니다.</div>'
+          : notifState === 'denied' ? '<div class="note err">이 기기에서 알림이 차단되어 있습니다. 기기 설정에서 이 앱의 알림을 허용해 주세요.</div>'
+          : notifState === 'unsupported' ? `<div class="note info">이 브라우저는 알림을 지원하지 않습니다.${/iPhone|iPad/.test(navigator.userAgent) && !standalone ? ' 아이폰은 홈 화면에 앱을 설치한 뒤에 알림을 켤 수 있습니다.' : ''}</div>`
+          : '<button class="btn dark" style="width:100%" data-act="notif">이 기기에서 알림 받기</button>'}
+      </div>
+
+      <div class="eyebrow">내보내기</div>
+      <div class="card">
+        <div class="btn-row"><button class="btn soft" data-act="export" data-scope="active">엑셀 (보관 제외)</button><button class="btn" data-act="export" data-scope="all">엑셀 (전체)</button></div>
+        <div class="hint">F/up 내역은 한 칸에 날짜 순서대로 모아서 넣습니다.</div>
+      </div>
+
+      ${isAdmin() ? `
+      <div class="eyebrow">사용자 명단 · 관리자</div>
+      <div class="card">
+        <div class="hint" style="margin:0 0 6px">명단에 있는 Google 계정만 로그인할 수 있습니다. 관리자는 명단과 카테고리를 관리하고, 편집자는 기록을 작성·수정하며, 열람자는 보기만 할 수 있습니다.</div>
+        ${members.map((m) => `<div class="mem-row">
+          <div class="who"><b>${esc(m.name || m.email.split('@')[0])}${m.email === me.email ? ' (나)' : ''}</b><span>${esc(m.email)}</span></div>
+          <select class="input" data-act-change="role" data-email="${esc(m.email)}" ${m.email === me.email ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          ${m.email === me.email ? '<span style="width:32px"></span>' : `<button class="x-btn" data-act="delMember" data-email="${esc(m.email)}" title="명단에서 삭제">×</button>`}
+        </div>`).join('')}
+        <form class="add-grid" id="memForm" autocomplete="off">
+          <input class="input" name="email" type="email" placeholder="Google 계정 이메일" required>
+          <input class="input" name="name" placeholder="이름" maxlength="40" required>
+          <select class="input" name="role"><option value="editor">편집자</option><option value="viewer">열람자</option><option value="admin">관리자</option></select>
+          <button class="btn primary" type="submit">추가</button>
+        </form>
+      </div>
+
+      <div class="eyebrow">카테고리 · 관리자</div>
+      <div class="card">
+        <div class="chips" style="margin-bottom:10px">${(S.settings.categories || []).map((c, i) => `<span class="chip">${esc(c)}<button class="x" style="border:0;background:none;padding:0 0 0 4px;font-size:15px" data-act="delCat" data-i="${i}" title="삭제">×</button></span>`).join('') || '<span class="hint" style="margin:0">아직 카테고리가 없습니다.</span>'}</div>
+        <form class="tool-row" id="catForm" autocomplete="off"><input class="input" name="cat" placeholder="새 카테고리 이름" maxlength="40" style="flex:1"><button class="btn primary sm" type="submit" style="min-height:44px">추가</button></form>
+        <div class="hint">카테고리를 지워도 이미 기록에 저장된 카테고리 이름은 그대로 남습니다.</div>
+      </div>` : ''}
+
+      <div class="eyebrow">앱 설치</div>
+      <div class="card">
+        ${standalone ? '<div class="note info">설치된 앱으로 실행 중입니다.</div>' : `
+        ${S.installEvt ? '<button class="btn dark" style="width:100%;margin-bottom:10px" data-act="install">이 기기에 앱 설치</button>' : ''}
+        <div class="body-text" style="font-size:13px;line-height:1.7">· 아이폰: Safari 아래쪽 공유 단추 › 홈 화면에 추가<br>· 안드로이드: Chrome 오른쪽 위 ⋮ › 앱 설치(홈 화면에 추가)<br>· PC: Chrome이나 Edge 주소창 오른쪽의 설치 아이콘</div>`}
+      </div>
+      <div class="version">앱 ${APP_VERSION}${DEMO ? ' · 미리보기 모드' : ''}</div>
+    </div>`;
+  view.querySelectorAll('form [name]').forEach((el) => {
+    const k = el.form.id + '/' + el.name;
+    if (keep[k] !== undefined) el.value = keep[k];
+    if (k === focusKey) el.focus();
+  });
+  const mf = $('#memForm');
+  if (mf) mf.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(mf);
+    const email = String(fd.get('email')).trim().toLowerCase();
+    const name = String(fd.get('name')).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('이메일 주소를 확인해 주세요.', true); return; }
+    if (S.members.some((m) => m.email === email)) { toast('이미 명단에 있는 계정입니다.', true); return; }
+    try { await S.db.setMember(email, { name, role: String(fd.get('role')) }); const f2 = $('#memForm'); if (f2) f2.reset(); toast(`${name} 님을 명단에 추가했습니다.`); } catch (err) { toast(saveErrorText(err), true); }
+  });
+  const cf = $('#catForm');
+  if (cf) cf.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = String(new FormData(cf).get('cat')).trim();
+    const cats = S.settings.categories || [];
+    if (!name) return;
+    if (cats.includes(name)) { toast('이미 있는 카테고리입니다.', true); return; }
+    try { await S.db.saveSettings({ categories: [...cats, name] }); const f2 = $('#catForm'); if (f2) f2.reset(); } catch (err) { toast(saveErrorText(err), true); }
+  });
+}
+
+// ──────────────────────────────────────────────────────────────
+// 동작
+// ──────────────────────────────────────────────────────────────
+const actions = {
+  async signin() {
+    try { await S.db.signIn(); } catch (e) { renderLogin(loginErrorText(e)); }
+  },
+  async signout() { await S.db.signOut(); },
+  back() { if (history.length > 1 && sessionStorage.getItem('inApp')) history.back(); else location.hash = '#/records'; },
+  meeting() {
+    S.meeting = !S.meeting;
+    document.body.classList.toggle('meeting', S.meeting);
+    try {
+      if (S.meeting && !document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      if (!S.meeting && document.fullscreenElement) document.exitFullscreen?.();
+    } catch (e) { /* 전체 화면을 지원하지 않는 경우 무시 */ }
+  },
+  quick(el) {
+    const q = el.dataset.q;
+    Object.assign(S.filters, { quick: '', status: 'open', cat: '', q: '', archived: false });
+    if (q === 'over' || q === 'soon') Object.assign(S.filters, { quick: q, sort: 'due' });
+    if (q === 'donemonth') Object.assign(S.filters, { quick: q, status: 'all' });
+    if (q === 'all') Object.assign(S.filters, { status: 'all', sort: 'date' });
+    location.hash = '#/records';
+    route(true);
+  },
+  clearQuick() { S.filters.quick = ''; route(true); },
+  status(el) { S.filters.status = el.dataset.v; document.querySelectorAll('#statusSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
+  cat(el) { S.filters.cat = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
+  archived(el) { S.filters.archived = !S.filters.archived; el.classList.toggle('on', S.filters.archived); renderRecords($('#view'), parseRoute().id, true); },
+  pickTarget(el) {
+    const input = $('#recForm [name=channel]'); const etcBox = $('#f-channel-etc');
+    const off = el.classList.contains('on');
+    el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el && !off));
+    input.value = off ? '' : el.dataset.v;
+    etcBox.hidden = off || el.dataset.v !== '__etc';
+    if (!etcBox.hidden) etcBox.focus();
+  },
+  pickCat(el) { $('#recForm [name=category]').value = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); },
+  pickSeg(el) { $(`#recForm [name=${el.dataset.name}]`).value = el.dataset.v; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); },
+  dueQuick(el) { const n = Number(el.dataset.v); $('#f-due').value = n ? addDays(today(), n) : ''; },
+  cancelForm() { const r = parseRoute(); location.hash = r.name === 'edit' ? `#/records/${r.id}` : '#/overview'; },
+  async setStatus(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id); const v = el.dataset.v;
+    if (!r || r.status === v) return;
+    try {
+      await S.db.updateRecord(r.id, { status: v, completedAt: v === 'done' ? today() : '' });
+      S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status].label} → ${STATUS[v].label}`).catch(() => {});
+    } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async addFu(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    const text = $('#fuText').value.trim(); const date = $('#fuDate').value || today();
+    if (!text) { toast('F/up 내용을 적어 주세요.', true); return; }
+    const entry = { id: uid(), date, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
+    const patch = { followups: [...(r.followups || []), entry] };
+    if (r.status === 'received') patch.status = 'progress';
+    el.disabled = true;
+    try {
+      $('#fuText').value = ''; S.draft = { id: '', text: '', date: '' };
+      await S.db.updateRecord(r.id, patch);
+      S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}): ${text.slice(0, 80)}`).catch(() => {});
+      toast('F/up을 추가했습니다.');
+    } catch (e) { S.draft = { id: r.id, text, date }; const t = $('#fuText'); if (t) t.value = text; toast(saveErrorText(e), true); }
+    if (el.isConnected) el.disabled = false;
+  },
+  async delFu(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    const f = (r.followups || []).find((x) => x.id === el.dataset.fu);
+    if (!f || !confirm('이 F/up 내역을 삭제할까요?')) return;
+    try {
+      await S.db.updateRecord(r.id, { followups: r.followups.filter((x) => x.id !== f.id) });
+      S.db.addLog(r.id, 'followup_delete', `F/up 삭제(${shortDate(f.date)}): ${f.text.slice(0, 80)}`).catch(() => {});
+    } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async archive(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    const to = !r.archived;
+    if (to && !confirm('이 기록을 보관함으로 옮길까요? 보관함에서 언제든 되돌릴 수 있습니다.')) return;
+    try {
+      await S.db.updateRecord(r.id, { archived: to });
+      S.db.addLog(r.id, to ? 'archive' : 'restore', to ? '보관함으로 이동' : '보관 해제').catch(() => {});
+      toast(to ? '보관함으로 옮겼습니다.' : '보관을 해제했습니다.');
+      if (to) location.hash = '#/records';
+    } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async delete(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    if (!confirm(`"${r.title}" 기록을 완전히 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
+    try {
+      await S.db.deleteRecord(r.id);
+      S.db.addLog(r.id, 'delete', `삭제: ${r.title}`).catch(() => {});
+      toast('삭제했습니다.');
+      location.hash = '#/records';
+    } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async delMember(el) {
+    const email = el.dataset.email;
+    if (!confirm(`${email} 계정을 명단에서 삭제할까요?\n삭제하면 이 계정은 더 이상 들어올 수 없습니다.`)) return;
+    try { await S.db.deleteMember(email); toast('명단에서 삭제했습니다.'); } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async delCat(el) {
+    const cats = (S.settings.categories || []).slice(); cats.splice(Number(el.dataset.i), 1);
+    try { await S.db.saveSettings({ categories: cats }); } catch (e) { toast(saveErrorText(e), true); }
+  },
+  async notif() {
+    const p = await Notification.requestPermission();
+    if (p === 'granted') { S.notifiedThisSession = false; checkAlerts(true); }
+    route(true);
+  },
+  async install() { if (S.installEvt) { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; route(true); } },
+  export(el) { exportExcel(el.dataset.scope); },
+};
+const changeActions = {
+  async role(el) {
+    const m = S.members.find((x) => x.email === el.dataset.email);
+    try { await S.db.setMember(m.email, { name: m.name || '', role: el.value }); toast('등급을 바꿨습니다.'); } catch (e) { toast(saveErrorText(e), true); el.value = m.role; }
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const go = e.target.closest('[data-go]');
+  const act = e.target.closest('[data-act]');
+  if (act && actions[act.dataset.act] && (!go || go.contains(act))) {
+    e.preventDefault();
+    actions[act.dataset.act](act);
+    return;
+  }
+  if (go) {
+    e.preventDefault();
+    sessionStorage.setItem('inApp', '1');
+    if (location.hash === go.dataset.go) route(true); else location.hash = go.dataset.go;
+  }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-act-change]');
+  if (el && changeActions[el.dataset.actChange]) changeActions[el.dataset.actChange](el);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'fuText' || e.target.id === 'fuDate') {
+    S.draft = { id: parseRoute().id, text: $('#fuText')?.value || '', date: $('#fuDate')?.value || today() };
+  }
+});
+window.addEventListener('hashchange', () => route());
+pcMQ.addEventListener('change', () => route(true));
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && S.meeting) { S.meeting = false; document.body.classList.remove('meeting'); }
+});
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
+
+let toastTimer;
+function toast(msg, err = false) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, err ? 4200 : 2200);
+}
+
+// ──────────────────────────────────────────────────────────────
+// 엑셀 내보내기
+// ──────────────────────────────────────────────────────────────
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+}
+async function exportExcel(scope) {
+  const list = scope === 'filtered' ? filtered() : scope === 'all' ? S.records.slice() : active();
+  if (scope !== 'filtered') list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  if (!list.length) { toast('내보낼 기록이 없습니다.', true); return; }
+  const rows = list.map((r, i) => {
+    const due = dueInfo(r);
+    const fus = (r.followups || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    return {
+      번호: i + 1, 소통일: r.date, 대상자: r.channel || '', 카테고리: r.category || '', 요지: r.title, '상세 내용': r.content || '',
+      중요도: PRIORITY[r.priority || 'normal'], 상태: STATUS[r.status]?.label || '', 납기일: r.dueDate || '',
+      '납기 상태': due && r.status !== 'done' ? due.text : '', 'F/up 담당': r.owner || '',
+      'F/up 내역': fus.map((f) => `${f.date} ${f.text} (${f.byName || nameOf(f.by)})`).join('\n'),
+      '최근 F/up일': fus.length ? fus[fus.length - 1].date : '', 완료일: r.completedAt || '', 보관: r.archived ? '보관' : '',
+      등록자: nameOf(r.createdBy), 등록일시: stamp(r.createdAt), 최종수정: stamp(r.updatedAt),
+    };
+  });
+  const fname = `노조소통기록_${today().replace(/-/g, '')}`;
+  try {
+    if (!window.XLSX) await loadScript('vendor/xlsx.mini.min.js');
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [6, 11, 16, 11, 34, 50, 7, 8, 11, 10, 12, 60, 11, 11, 6, 10, 16, 16].map((w) => ({ wch: w }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '소통기록');
+    XLSX.writeFile(wb, fname + '.xlsx');
+  } catch (e) {
+    // 엑셀 도구를 불러오지 못하면 CSV로 내려받습니다(엑셀에서 열 수 있음).
+    const keys = Object.keys(rows[0]);
+    const csv = '\ufeff' + [keys, ...rows.map((r) => keys.map((k) => r[k]))].map((line) => line.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = fname + '.csv'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  toast(`${list.length}건을 내보냈습니다.`);
+}
+
+// ──────────────────────────────────────────────────────────────
+// 납기 알림 (앱을 열었을 때)
+// ──────────────────────────────────────────────────────────────
+async function checkAlerts(force = false) {
+  const over = overdueRecs();
+  try { if ('setAppBadge' in navigator) over.length ? navigator.setAppBadge(over.length) : navigator.clearAppBadge(); } catch (e) { /* 무시 */ }
+  if (!over.length || S.notifiedThisSession) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const key = 'unionlog-notified';
+  if (!force && localStorage.getItem(key) === today()) return;
+  S.notifiedThisSession = true;
+  localStorage.setItem(key, today());
+  const body = over.slice(0, 3).map((r) => `· ${r.title} (${dueInfo(r).text})`).join('\n') + (over.length > 3 ? `\n외 ${over.length - 3}건` : '');
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const opts = { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'overdue' };
+    if (reg) reg.showNotification(`납기가 지난 기록 ${over.length}건`, opts);
+    else new Notification(`납기가 지난 기록 ${over.length}건`, opts);
+  } catch (e) { /* 무시 */ }
+}
+
+// ──────────────────────────────────────────────────────────────
+// 시작
+// ──────────────────────────────────────────────────────────────
+function startData() {
+  const onErr = (e) => {
+    console.error(e);
+    if (e && e.code === 'permission-denied') { renderDenied(S.user.email, '명단에서 삭제되었거나 권한이 바뀌었습니다.'); return; }
+    S.sync = 'error'; updateChrome();
+  };
+  S.db.subRecords((recs, meta) => {
+    S.records = recs.map((r) => ({ followups: [], ...r }));
+    S.sync = meta.pending ? 'pending' : meta.fromCache ? (navigator.onLine ? 'connecting' : 'offline') : 'ok';
+    S.loaded = true;
+    route(true);
+    checkAlerts();
+  }, onErr);
+  S.db.subMembers((ms) => {
+    S.members = ms;
+    const mine = ms.find((m) => m.email === S.me.email);
+    if (!mine) { renderDenied(S.user.email, '명단에서 삭제되어 더 이상 들어올 수 없습니다.'); return; }
+    if (mine.role !== S.me.role) { S.me = { ...S.me, ...mine }; renderShell(); lastRouteKey = ''; route(true); return; }
+    S.me = { ...S.me, ...mine };
+    const r = parseRoute();
+    if (r.name === 'settings') route(true);
+  }, onErr);
+  S.db.subSettings((s) => {
+    S.settings = { categories: [], ...s };
+    const r = parseRoute();
+    if (r.name !== 'new' && r.name !== 'edit') route(true);
+  }, onErr);
+}
+
+async function boot() {
+  renderLoading();
+  try {
+    S.db = DEMO ? createDemoDB() : await createFirebaseDB();
+  } catch (e) {
+    console.error(e);
+    gate(`<div class="gate-emoji">⚠️</div><h1>앱을 시작하지 못했습니다</h1><p>Firebase 연결 파일을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p><button class="btn" onclick="location.reload()">다시 시도</button>`);
+    return;
+  }
+  S.db.onAuth(async (u) => {
+    S.user = u; S.me = null; lastRouteKey = '';
+    if (!u) { renderLogin(); return; }
+    renderLoading('권한을 확인하는 중');
+    let me = null;
+    try { me = await S.db.getMe(u.email); } catch (e) { console.error(e); }
+    if (!me) { renderDenied(u.email); return; }
+    S.me = { ...me, name: me.name || u.name };
+    renderShell();
+    if (!location.hash) history.replaceState(null, '', '#/overview');
+    route(true);
+    startData();
+  });
+  window.addEventListener('online', () => { if (S.sync === 'offline') { S.sync = 'connecting'; updateChrome(); } });
+  window.addEventListener('offline', () => { S.sync = 'offline'; updateChrome(); });
+}
+
+if ('serviceWorker' in navigator && !useEmulator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+boot();
