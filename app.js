@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.3';
+const APP_VERSION = '2026.12.18.4';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -923,6 +923,46 @@ document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && S.meeting) { S.meeting = false; document.body.classList.remove('meeting'); }
 });
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; });
+
+// 당겨서 새로 고침: 화면 맨 위에서 아래로 당겼다가 놓으면 최신 화면으로 다시 불러옵니다.
+(function pullToRefresh() {
+  const THRESHOLD = 70;
+  let startY = 0; let pulling = false; let dist = 0;
+  const ind = document.createElement('div');
+  ind.className = 'ptr'; ind.innerHTML = '<div class="spinner"></div>';
+  document.body.appendChild(ind);
+  const scrollTopNow = () => { const pg = document.querySelector('.page'); return pg ? pg.scrollTop : window.scrollY; };
+  const hasUnsaved = () => {
+    const name = parseRoute().name;
+    if (name === 'new' || name === 'edit') return true; // 입력 화면에서는 작성 중인 내용을 지키기 위해 끕니다.
+    const fu = document.querySelector('#fuText');
+    return !!(fu && fu.value.trim());
+  };
+  const reset = () => { pulling = false; dist = 0; ind.classList.remove('ready', 'pulling'); ind.style.transform = ''; };
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || scrollTopNow() > 0 || !S.me) return;
+    if (e.target.closest('textarea, input, select') || hasUnsaved()) return;
+    startY = e.touches[0].clientY; pulling = true; dist = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!pulling) return;
+    dist = (e.touches[0].clientY - startY) * 0.5;
+    if (dist <= 0 || scrollTopNow() > 0) { ind.classList.remove('ready', 'pulling'); ind.style.transform = ''; return; }
+    ind.classList.add('pulling');
+    ind.classList.toggle('ready', dist >= THRESHOLD);
+    ind.style.transform = `translate(-50%, ${Math.min(dist, 96)}px)`;
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (!pulling) return;
+    if (dist >= THRESHOLD && scrollTopNow() <= 0) {
+      pulling = false;
+      ind.classList.add('loading');
+      ind.style.transform = 'translate(-50%, 64px)';
+      setTimeout(() => location.reload(), 200);
+    } else reset();
+  }, { passive: true });
+  document.addEventListener('touchcancel', reset, { passive: true });
+})();
 
 let toastTimer;
 function toast(msg, err = false) {
