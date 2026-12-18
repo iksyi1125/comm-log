@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.4';
+const APP_VERSION = '2026.12.18.5';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -48,6 +48,7 @@ const ICON = {
   records: '<svg viewBox="0 0 24 24"><path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/><path d="M7.5 9h9M7.5 12.5h6"/></svg>',
   add: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 6.5h4.5M16 10.5h4.5M17.5 14.5h3"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4z"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
   meet: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16.5V20"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
@@ -314,13 +315,14 @@ function renderShell() {
         <span class="sync-text" id="syncText" hidden></span>
         <span class="sp"></span>
         <button class="icon-btn" data-go="#/overview" title="납기 알림" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
+        <button class="icon-btn mobile-only" data-go="#/settings" data-nav="settings" title="설정">${ICON.gear}</button>
         <button class="icon-btn pc-only meet-btn" data-act="meeting" title="회의 모드 (글자 크게, 전체 화면)">${ICON.meet}</button>
       </header>
       <main class="wrap" id="view"></main>
     </div>
     <nav class="tabbar">
-      ${nav.map((n) => n.key === 'new'
-        ? `<button class="add-tab" data-go="#/new" data-nav="new"><span class="plus">${n.icon}</span><span>${n.label}</span></button>`
+      ${['overview', 'new', 'records'].map((k) => nav.find((n) => n.key === k)).filter(Boolean).map((n) => n.key === 'new'
+        ? `<button class="add-tab" data-go="#/new" data-nav="new" aria-label="새 기록 입력"><span class="plus">${n.icon}</span><span>${n.label}</span></button>`
         : `<button data-go="#/${n.key}" data-nav="${n.key}">${n.icon}<span>${n.label}</span>${n.key === 'overview' ? '<span class="tbadge" id="tabBadge" hidden></span>' : ''}</button>`).join('')}
     </nav>
     <div id="pageHost"></div>
