@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.18.7';
+const APP_VERSION = '2026.12.19.1';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -49,6 +49,7 @@ const ICON = {
   add: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 6.5h4.5M16 10.5h4.5M17.5 14.5h3"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4z"/></svg>',
+  my: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>',
   bell: '<svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>',
   meet: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16.5V20"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
@@ -292,6 +293,7 @@ function loginErrorText(e) {
 // ──────────────────────────────────────────────────────────────
 const NAV = [
   { key: 'overview', label: '개요', icon: ICON.overview },
+  { key: 'my', label: 'MY', icon: ICON.my, pcOnly: true },
   { key: 'records', label: '기록', icon: ICON.records },
   { key: 'new', label: '입력', icon: ICON.add, editOnly: true },
   { key: 'settings', label: '설정', icon: ICON.settings },
@@ -314,7 +316,8 @@ function renderShell() {
         <span class="sync-dot" id="syncDot" title="동기화 상태"></span>
         <span class="sync-text" id="syncText" hidden></span>
         <span class="sp"></span>
-        <button class="icon-btn" data-go="#/overview" title="납기 알림" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
+        <button class="my-btn mobile-only" data-go="#/my" data-nav="my" title="나와 관련된 기록">MY</button>
+        <button class="icon-btn" data-act="quick" data-q="alert" title="납기 알림: 납기가 지났거나 임박한 기록 보기" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
         <button class="icon-btn mobile-only" data-go="#/settings" data-nav="settings" title="설정">${ICON.gear}</button>
         <button class="icon-btn pc-only meet-btn" data-act="meeting" title="회의 모드 (글자 크게, 전체 화면)">${ICON.meet}</button>
       </header>
@@ -366,7 +369,7 @@ function route(force = false) {
   if (!changed && !force && (r.name === 'new' || r.name === 'edit')) return;
   lastRouteKey = key;
   document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === (r.name === 'edit' ? 'new' : r.name)));
-  const titles = { overview: '개요', records: '소통 기록', new: '새 기록', edit: '기록 수정', settings: '설정' };
+  const titles = { my: 'MY', overview: '개요', records: '소통 기록', new: '새 기록', edit: '기록 수정', settings: '설정' };
   $('#viewTitle').textContent = titles[r.name] || '개요';
   const view = $('#view');
   const host = $('#pageHost');
@@ -379,6 +382,7 @@ function route(force = false) {
     if (r.name === 'new') renderForm(view, null);
     else if (r.name === 'edit') renderForm(view, S.records.find((x) => x.id === r.id));
     else if (r.name === 'settings') renderSettings(view);
+    else if (r.name === 'my') renderMy(view);
     else renderOverview(view);
   }
   if (changed && !(r.name === 'records' && (r.id || prevName === 'records'))) scrollTo(0, 0);
@@ -489,6 +493,36 @@ function renderOverview(view) {
     <div class="hint" style="margin-top:0">평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
     <div class="version">앱 ${APP_VERSION}</div>`;
 }
+// MY: 나와 관련된 기록 (내가 F/up 담당, 내가 등록, 내가 F/up 작성)
+function renderMy(view) {
+  view.dataset.view = 'my';
+  const me = S.me; const myName = (me.name || '').trim();
+  const byDue = (a, b) => (a.status === 'done') - (b.status === 'done') || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || (b.date || '').localeCompare(a.date || '');
+  const byDate = (a, b) => (b.date || '').localeCompare(a.date || '');
+  const mine = active().filter((r) => myName && (r.owner || '').trim() === myName);
+  const mineOpen = mine.filter((r) => r.status !== 'done').sort(byDue);
+  const mineDone = mine.filter((r) => r.status === 'done').sort(byDate);
+  const created = active().filter((r) => r.createdBy === me.email).sort(byDate);
+  const wrote = active().filter((r) => (r.followups || []).some((f) => f.by === me.email)).sort(byDate);
+  const t = today();
+  const myOver = mineOpen.filter((r) => r.dueDate && r.dueDate < t).length;
+  const mySoon = mineOpen.filter((r) => r.dueDate && r.dueDate >= t && daysBetween(t, r.dueDate) <= SOON_DAYS).length;
+  const tab = S.myTab || 'owner';
+  const tabs = [['owner', '내가 담당', mineOpen.length], ['created', '내가 등록', created.length], ['wrote', '내가 F/up 작성', wrote.length], ['done', '담당 완료', mineDone.length]];
+  const lists = { owner: mineOpen, created, wrote, done: mineDone };
+  const empty = { owner: '내가 F/up 담당인 미완료 기록이 없습니다.', created: '내가 등록한 기록이 없습니다.', wrote: '내가 F/up을 작성한 기록이 없습니다.', done: '내가 담당해서 완료한 기록이 없습니다.' };
+  view.innerHTML = `
+    ${demoBar()}
+    <div class="kpis">
+      <div class="kpi"><span class="k">내가 담당 (미완료)</span><span class="v">${mineOpen.length}<small>건</small></span></div>
+      <div class="kpi"><span class="k">그중 납기 지남</span><span class="v" ${myOver ? 'style="color:var(--danger)"' : ''}>${myOver}<small>건</small></span></div>
+      <div class="kpi"><span class="k">그중 ${SOON_DAYS}일 내 납기</span><span class="v" ${mySoon ? 'style="color:var(--hot)"' : ''}>${mySoon}<small>건</small></span></div>
+      <div class="kpi"><span class="k">내가 등록</span><span class="v">${created.length}<small>건</small></span></div>
+    </div>
+    <div class="seg" style="margin-bottom:12px">${tabs.map(([k, l, n]) => `<button data-act="myTab" data-v="${k}" class="${tab === k ? 'on' : ''}">${l} ${n}</button>`).join('')}</div>
+    ${listBlock(lists[tab], '', empty[tab])}
+    <div class="hint">"내가 담당"은 F/up 담당이 내 이름(${esc(myName) || '이름 미등록'})으로 지정된 기록입니다. 보관한 기록은 제외합니다.</div>`;
+}
 function demoBar() {
   return DEMO ? '<div class="demo-bar">미리보기 모드입니다. Firebase를 연결하기 전이라 예시 데이터가 이 기기에만 저장됩니다.</div>' : '';
 }
@@ -500,6 +534,7 @@ function filtered() {
   const f = S.filters; const t = today();
   let list = S.records.filter((r) => (f.archived ? r.archived : !r.archived));
   if (f.quick === 'over') list = list.filter((r) => r.status !== 'done' && r.dueDate && r.dueDate < t);
+  else if (f.quick === 'alert') list = list.filter((r) => r.status !== 'done' && r.dueDate && daysBetween(t, r.dueDate) <= SOON_DAYS);
   else if (f.quick === 'soon') list = list.filter((r) => r.status !== 'done' && r.dueDate && r.dueDate >= t && daysBetween(t, r.dueDate) <= SOON_DAYS);
   else if (f.quick === 'donemonth') list = list.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(t.slice(0, 7)));
   if (f.status === 'open') list = list.filter((r) => r.status !== 'done');
@@ -516,7 +551,7 @@ function filtered() {
   }[f.sort];
   return list.sort(by);
 }
-const QUICK_LABEL = { over: '납기 지남', soon: `${SOON_DAYS}일 내 납기`, donemonth: '이번 달 완료' };
+const QUICK_LABEL = { alert: `납기 알림 (지남·${SOON_DAYS}일 내 임박)`, over: '납기 지남', soon: `${SOON_DAYS}일 내 납기`, donemonth: '이번 달 완료' };
 
 function renderRecords(view, selId, keepToolbar) {
   const f = S.filters;
@@ -680,10 +715,13 @@ function renderForm(view, rec) {
       </div>
       <div class="field"><label for="f-due">납기일</label><input class="input" type="date" id="f-due" name="dueDate" value="${esc(r.dueDate)}">
         <div class="quick"><button type="button" data-act="dueQuick" data-v="0">없음</button><button type="button" data-act="dueQuick" data-v="3">3일 뒤</button><button type="button" data-act="dueQuick" data-v="7">1주 뒤</button><button type="button" data-act="dueQuick" data-v="14">2주 뒤</button><button type="button" data-act="dueQuick" data-v="30">한 달 뒤</button></div></div>
-      <div class="field"><span class="lbl">F/up 담당</span>
-        <div class="chips" id="ownerChips">${ownerNames.map((n) => `<button type="button" class="chip ${r.owner === n ? 'on' : ''}" data-act="pickChoice" data-name="owner" data-v="${esc(n)}">${esc(n)}</button>`).join('')}<button type="button" class="chip ${ownerEtc ? 'on' : ''}" data-act="pickChoice" data-name="owner" data-v="__etc">기타</button></div>
+      <div class="field"><label for="f-owner">F/up 담당</label>
+        <select class="input" id="f-owner" name="owner" data-act-change="ownerSelect">
+          <option value="">선택 안 함 (담당 미정)</option>
+          ${ownerNames.map((n) => `<option value="${esc(n)}" ${r.owner === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          <option value="__etc" ${ownerEtc ? 'selected' : ''}>기타 (직접 입력)</option>
+        </select>
         <input class="input" id="f-owner-etc" value="${esc(ownerEtc ? r.owner : '')}" placeholder="담당자 이름을 직접 입력해 주세요" maxlength="100" style="margin-top:8px" ${ownerEtc ? '' : 'hidden'}>
-        <input type="hidden" name="owner" value="${esc(ownerEtc ? '__etc' : r.owner)}">
       </div>
       <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
       <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
@@ -849,13 +887,15 @@ const actions = {
   },
   quick(el) {
     const q = el.dataset.q;
+    if (q === 'alert' && !overdueRecs().length && !soonRecs().length) { toast('납기가 지났거나 임박한 기록이 없습니다.'); return; }
     Object.assign(S.filters, { quick: '', status: 'open', cat: '', q: '', archived: false });
-    if (q === 'over' || q === 'soon') Object.assign(S.filters, { quick: q, sort: 'due' });
+    if (q === 'over' || q === 'soon' || q === 'alert') Object.assign(S.filters, { quick: q, sort: 'due' });
     if (q === 'donemonth') Object.assign(S.filters, { quick: q, status: 'all' });
     if (q === 'all') Object.assign(S.filters, { status: 'all', sort: 'date' });
     location.hash = '#/records';
     route(true);
   },
+  myTab(el) { S.myTab = el.dataset.v; route(true); },
   clearQuick() { S.filters.quick = ''; route(true); },
   status(el) { S.filters.status = el.dataset.v; document.querySelectorAll('#statusSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   cat(el) { S.filters.cat = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
@@ -946,6 +986,7 @@ const actions = {
   export(el) { exportExcel(el.dataset.scope); },
 };
 const changeActions = {
+  ownerSelect(el) { const box = $('#f-owner-etc'); box.hidden = el.value !== '__etc'; if (!box.hidden) box.focus(); },
   async role(el) {
     const m = S.members.find((x) => x.email === el.dataset.email);
     try { await S.db.setMember(m.email, { name: m.name || '', role: el.value }); toast('등급을 바꿨습니다.'); } catch (e) { toast(saveErrorText(e), true); el.value = m.role; }

@@ -73,6 +73,9 @@ button{ cursor:pointer; }
 .tabbar .add-tab:active span.plus{ background:var(--tint); }
 .tabbar .add-tab.on{ color:var(--accent-text); font-weight:800; }
 .tabbar .add-tab.on span.plus{ background:var(--tint); border-width:2px; }
+.my-btn{ height:36px; padding:0 11px; border-radius:var(--r-lg); border:1px solid var(--line); background:var(--surface); color:var(--accent-text); font-size:13px; font-weight:800; letter-spacing:.04em; flex:none; }
+.my-btn.on{ background:var(--ink); border-color:var(--ink); color:#fff; }
+.my-btn:active{ background:var(--tint); }
 .icon-btn.on{ background:var(--ink); border-color:var(--ink); color:#fff; }
 .icon-btn:active{ background:var(--tint); }
 .tabbar .tbadge{ position:absolute; top:2px; left:calc(50% + 6px); min-width:16px; height:16px; padding:0 4px; border-radius:var(--r-round); background:var(--danger); color:#fff; font-size:10px; font-weight:800; line-height:16px; }
