@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.21.1';
+const APP_VERSION = '2026.12.21.2';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -587,7 +587,7 @@ function renderRecords(view, selId, keepToolbar) {
           <button class="chip ${f.archived ? 'on' : ''}" data-act="archived">보관함</button>
           <span class="sp"></span>
           <span class="num" id="recCount" style="font-size:12px;color:var(--text-4);font-weight:700">${list.length}건</span>
-          <button class="btn sm soft" data-act="export" data-scope="filtered">엑셀</button>
+          <button class="btn sm soft" data-act="export">회의 자료</button>
         </div>
       </div>
       <div id="recList">${listHTML}</div>`;
@@ -804,10 +804,10 @@ function renderSettings(view) {
           : '<button class="btn dark" style="width:100%" data-act="notif">이 기기에서 알림 받기</button>'}
       </div>
 
-      <div class="eyebrow">내보내기</div>
+      <div class="eyebrow">회의 자료 내보내기</div>
       <div class="card">
-        <div class="btn-row"><button class="btn soft" data-act="export" data-scope="active">엑셀 (보관 제외)</button><button class="btn" data-act="export" data-scope="all">엑셀 (전체)</button></div>
-        <div class="hint">F/up 내역은 한 칸에 날짜 순서대로 모아서 넣습니다.</div>
+        <button class="btn dark" style="width:100%" data-act="export">회의 자료 만들기 (HTML + 엑셀)</button>
+        <div class="hint">지금까지 누적된 전체 기록으로 파일 두 개를 만듭니다. HTML은 인터넷이 막힌 PC에서도 열리는 회의 화면용이고, 엑셀은 미해결과 해결을 시트로 나누어 정리합니다. 만든 뒤에 메일로 보내거나 기기에 저장할 수 있습니다.</div>
       </div>
 
       ${isAdmin() ? `
@@ -984,7 +984,21 @@ const actions = {
     route(true);
   },
   async install() { if (S.installEvt) { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; route(true); } },
-  export(el) { exportExcel(el.dataset.scope); },
+  export() { exportPack(); },
+  closeModal() { closeModal(); },
+  packSave(el) { if (S.pack) saveFile(S.pack[el.dataset.k]); },
+  async packShare(el) {
+    if (!S.pack) return;
+    const { html, xlsx } = S.pack;
+    let files = [html, xlsx];
+    if (el.dataset.both !== '1') files = files.filter((f) => { try { return navigator.canShare({ files: [f] }); } catch (e) { return false; } });
+    try {
+      await navigator.share({ files, title: '소통기록 회의 자료', text: `소통기록 회의 자료 (${today()} 기준)` });
+      if (files.length < 2) toast('나머지 파일은 저장 단추로 내려받아 첨부해 주세요.');
+    } catch (e) {
+      if (e && e.name !== 'AbortError') toast('공유하지 못했습니다. 저장 단추로 내려받아 첨부해 주세요.', true);
+    }
+  },
 };
 const changeActions = {
   ownerSelect(el) { const box = $('#f-owner-etc'); box.hidden = el.value !== '__etc'; if (!box.hidden) box.focus(); },
@@ -1075,45 +1089,47 @@ function toast(msg, err = false) {
 }
 
 // ──────────────────────────────────────────────────────────────
-// 엑셀 내보내기
+// 회의 자료 내보내기 (HTML + 엑셀)
 // ──────────────────────────────────────────────────────────────
-function loadScript(src) {
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+const fileSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+function saveFile(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
-async function exportExcel(scope) {
-  const list = scope === 'filtered' ? filtered() : scope === 'all' ? S.records.slice() : active();
-  if (scope !== 'filtered') list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  if (!list.length) { toast('내보낼 기록이 없습니다.', true); return; }
-  const rows = list.map((r, i) => {
-    const due = dueInfo(r);
-    const fus = (r.followups || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    return {
-      번호: i + 1, 소통일: r.date, 대상자: r.channel || '', 카테고리: r.category || '', 요지: r.title, '상세 내용': r.content || '',
-      중요도: PRIORITY[r.priority || 'normal'], 상태: STATUS[r.status]?.label || '', 납기일: r.dueDate || '',
-      '납기 상태': due && r.status !== 'done' ? due.text : '', 'F/up 담당': r.owner || '',
-      'F/up 내역': fus.map((f) => `${f.date} ${f.text} (${f.byName || nameOf(f.by)})`).join('\n'),
-      '최근 F/up일': fus.length ? fus[fus.length - 1].date : '', 완료일: r.completedAt || '', 보관: r.archived ? '보관' : '',
-      등록자: nameOf(r.createdBy), 등록일시: stamp(r.createdAt), 최종수정: stamp(r.updatedAt),
-    };
-  });
-  const fname = `소통기록_${today().replace(/-/g, '')}`;
+function closeModal() { const m = $('#modal'); if (m) m.remove(); }
+function showModal(html) {
+  closeModal();
+  const m = document.createElement('div');
+  m.id = 'modal'; m.className = 'modal';
+  m.innerHTML = `<div class="modal-box">${html}</div>`;
+  m.addEventListener('click', (e) => { if (e.target === m) closeModal(); });
+  document.body.appendChild(m);
+}
+async function exportPack() {
+  if (!S.records.length) { toast('내보낼 기록이 없습니다.', true); return; }
+  showModal('<div class="spinner"></div><p style="text-align:center;margin:0;color:var(--text-3);font-size:13px">회의 자료를 만드는 중입니다.</p>');
   try {
-    if (!window.XLSX) await loadScript('vendor/xlsx.mini.min.js');
-    const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [6, 11, 16, 11, 34, 50, 7, 8, 11, 10, 12, 60, 11, 11, 6, 10, 16, 16].map((w) => ({ wch: w }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '소통기록');
-    XLSX.writeFile(wb, fname + '.xlsx');
+    const mod = await import('./export.js');
+    S.pack = await mod.buildPack({ records: S.records.map((r) => ({ ...r })), nameOf, author: S.me.name || S.me.email, now: new Date() });
   } catch (e) {
-    // 엑셀 도구를 불러오지 못하면 CSV로 내려받습니다(엑셀에서 열 수 있음).
-    const keys = Object.keys(rows[0]);
-    const csv = '\ufeff' + [keys, ...rows.map((r) => keys.map((k) => r[k]))].map((line) => line.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = fname + '.csv'; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    console.error(e); closeModal(); toast('자료를 만들지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.', true); return;
   }
-  toast(`${list.length}건을 내보냈습니다.`);
+  const { html, xlsx, counts } = S.pack;
+  let canShareBoth = false; let canShareAny = false;
+  try {
+    canShareBoth = !!(navigator.canShare && navigator.canShare({ files: [html, xlsx] }));
+    canShareAny = canShareBoth || !!(navigator.canShare && (navigator.canShare({ files: [html] }) || navigator.canShare({ files: [xlsx] })));
+  } catch (e) { /* 공유를 지원하지 않는 브라우저 */ }
+  showModal(`
+    <h3>회의 자료가 준비되었습니다</h3>
+    <p class="modal-sub">전체 ${counts.total}건 (미해결 ${counts.open}건, 해결 ${counts.done}건)</p>
+    <div class="file-row"><div class="fi">HTML</div><div class="fn"><b>${esc(html.name)}</b><span>회의 화면용 · 인터넷 없이 열림 · ${fileSize(html.size)}</span></div><button class="btn sm" data-act="packSave" data-k="html">저장</button></div>
+    <div class="file-row"><div class="fi x">XLSX</div><div class="fn"><b>${esc(xlsx.name)}</b><span>요약, 미해결, 해결, F/up 내역 시트 · ${fileSize(xlsx.size)}</span></div><button class="btn sm" data-act="packSave" data-k="xlsx">저장</button></div>
+    ${canShareAny ? `<button class="btn primary" style="width:100%;margin-top:14px" data-act="packShare" data-both="${canShareBoth ? 1 : 0}">메일 등으로 보내기</button>` : '<div class="hint" style="margin-top:12px">이 브라우저는 파일 공유를 지원하지 않습니다. 저장한 뒤 메일에 직접 첨부해 주세요.</div>'}
+    <button class="btn" style="width:100%;margin-top:8px" data-act="closeModal">닫기</button>
+    <div class="hint">내보낸 파일은 로그인 없이 누구나 열 수 있습니다. 받는 사람과 보관 위치에 유의해 주세요.</div>`);
 }
 
 // ──────────────────────────────────────────────────────────────
