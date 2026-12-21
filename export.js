@@ -376,7 +376,7 @@ function buildHTML(P, ctx) {
 // ──────────────────────────────────────────────────────────────
 // 엑셀 (요약, 미해결, 해결, F/up 내역 시트)
 // ──────────────────────────────────────────────────────────────
-const C = { ink: 'FF2B2622', white: 'FFFFFFFF', line: 'FFE8E1D6', band: 'FFFBF7EE', tint: 'FFF3EDE0', accent: 'FFB08D4F', text: 'FF463F37', sub: 'FF8A8177',
+const C = { head: 'FFEDEDED', ink: 'FF2B2622', white: 'FFFFFFFF', line: 'FFE8E1D6', band: 'FFFBF7EE', tint: 'FFF3EDE0', accent: 'FFB08D4F', text: 'FF463F37', sub: 'FF8A8177',
   danger: 'FFB5424E', dangerBg: 'FFF9E9EA', hot: 'FFC2410C', hotBg: 'FFFFF1E7', ok: 'FF35603F', okBg: 'FFEDF3EE' };
 const FONT = '맑은 고딕';
 const border = { top: { style: 'thin', color: { argb: C.line } }, left: { style: 'thin', color: { argb: C.line } }, bottom: { style: 'thin', color: { argb: C.line } }, right: { style: 'thin', color: { argb: C.line } } };
@@ -404,8 +404,8 @@ function addTableSheet(wb, name, title, subtitle, cols, rows, tabColor) {
   const head = ws.getRow(3);
   cols.forEach((c, i) => {
     const cell = head.getCell(i + 1);
-    cell.value = c.header; cell.font = { name: FONT, size: 10, bold: true, color: { argb: C.white } };
-    cell.fill = fill(C.ink); cell.border = border; cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.value = c.header; cell.font = { name: FONT, size: 10, bold: true, color: { argb: C.ink } };
+    cell.fill = fill(C.head); cell.border = border; cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   });
   head.height = 24;
   rows.forEach((r, idx) => {
@@ -489,7 +489,7 @@ async function buildXLSX(P, ctx) {
   const block = (col, startRow, title, heads, rows, styleFn) => {
     let r = startRow;
     const tc = sum.getCell(r, col); tc.value = title; tc.font = { name: FONT, size: 11, bold: true, color: { argb: C.ink } }; r++;
-    heads.forEach((h, i) => { const c = sum.getCell(r, col + i); c.value = h; c.font = { name: FONT, size: 10, bold: true, color: { argb: C.white } }; c.fill = fill(C.ink); c.border = border; c.alignment = { horizontal: i ? 'center' : 'left', vertical: 'middle' }; });
+    heads.forEach((h, i) => { const c = sum.getCell(r, col + i); c.value = h; c.font = { name: FONT, size: 10, bold: true, color: { argb: C.ink } }; c.fill = fill(C.head); c.border = border; c.alignment = { horizontal: i ? 'center' : 'left', vertical: 'middle' }; });
     r++;
     rows.forEach((vals, ri) => {
       vals.forEach((v, i) => { const c = sum.getCell(r, col + i); c.value = v; c.font = { name: FONT, size: 10, bold: i > 0, color: { argb: C.text } }; c.border = border; c.alignment = { horizontal: i ? 'center' : 'left', vertical: 'middle' }; if (ri % 2 === 1) c.fill = fill(C.band); if (styleFn) styleFn(c, vals, i); });
@@ -538,8 +538,8 @@ export async function buildPack(ctx) {
   const c = { ...ctx, now };
   const P = prepare(ctx.records, now);
   const dateTag = ymd(now).replace(/-/g, '');
-  const html = new File([buildHTML(P, c)], `소통기록_회의자료_${dateTag}.html`, { type: 'text/html' });
+  const html = new File([buildHTML(P, c)], `CommLog_Meeting_${dateTag}.html`, { type: 'text/html' });
   const xlsxBlob = await buildXLSX(P, c);
-  const xlsx = new File([xlsxBlob], `소통기록_${dateTag}.xlsx`, { type: xlsxBlob.type });
+  const xlsx = new File([xlsxBlob], `CommLog_${dateTag}.xlsx`, { type: xlsxBlob.type });
   return { html, xlsx, counts: { open: P.open.length, done: P.done.length, total: P.total } };
 }
