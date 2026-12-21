@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.3';
+const APP_VERSION = '2026.12.22.4';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -405,8 +405,8 @@ function loginErrorText(e) {
 // ──────────────────────────────────────────────────────────────
 const NAV = [
   { key: 'overview', label: '개요', icon: ICON.overview },
-  { key: 'my', label: 'MY', icon: ICON.my, pcOnly: true },
   { key: 'records', label: '기록', icon: ICON.records },
+  { key: 'my', label: 'MY', icon: ICON.my, pcOnly: true },
   { key: 'new', label: '입력', icon: ICON.add, editOnly: true },
   { key: 'settings', label: '설정', icon: ICON.settings },
 ];
@@ -716,7 +716,7 @@ function renderRecords(view, selId, keepToolbar) {
           <button class="chip ${f.archived ? 'on' : ''}" data-act="archived">보관함</button>
           <span class="sp"></span>
           <span class="num" id="recCount" style="font-size:12px;color:var(--text-4);font-weight:700">${list.length}건</span>
-          <button class="btn sm soft" data-act="export">회의 자료</button>
+          <button class="btn sm soft" data-act="export" title="전체 기록을 회의 화면용 HTML과 엑셀 파일로 만들어 메일로 보내거나 저장합니다">내보내기</button>
         </div>
       </div>
       <div id="recList">${listHTML}</div>`;
@@ -952,12 +952,6 @@ function renderSettings(view) {
         <div class="who"><b>${esc(me.name || u.name)}</b><span>${esc(me.email)} · ${ROLE[me.role]}</span></div>
         <button class="btn sm" data-act="signout">로그아웃</button>
       </div></div>
-
-      <div class="eyebrow">회의 자료 내보내기</div>
-      <div class="card">
-        <button class="btn dark" style="width:100%" data-act="export">회의 자료 만들기 (HTML + 엑셀)</button>
-        <div class="hint">지금까지 누적된 전체 기록으로 파일 두 개를 만듭니다. HTML은 인터넷이 막힌 PC에서도 열리는 회의 화면용이고, 엑셀은 미해결과 해결을 시트로 나누어 정리합니다. 만든 뒤에 메일로 보내거나 기기에 저장할 수 있습니다.</div>
-      </div>
 
       ${!isAdmin() ? `
       <div class="eyebrow">사용자 명단</div>
