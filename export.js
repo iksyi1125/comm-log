@@ -4,7 +4,7 @@
 const STATUS = { received: '접수', progress: '진행 중', hold: '보류', done: '완료' };
 const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
-const ORIGIN = { in: '받은 요청', out: '우리 안건' };
+const ORIGIN = { in: '소통 요청', out: '소통 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
 const SOON_DAYS = 7;
 
@@ -282,7 +282,7 @@ function recHTML(r, P, nameOf) {
     : '<span style="color:#c3bcae">-</span>';
   return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-origin="${og(r)}" data-cat="${esc(r.category || '')}"><summary class="cols">
     <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">우리 안건</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">소통 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
     <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${dueCell}</span><span>${esc(r.owner)}</span>
     <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary>
     <div class="body">
@@ -308,7 +308,7 @@ function overRowsHTML(list, P) {
     ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
       return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
         <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">우리 안건</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">소통 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
         <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${shortDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span><span>${esc(r.owner)}</span>
         <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary></div>`; }).join('')}</div>`;
 }

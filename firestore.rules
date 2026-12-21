@@ -85,7 +85,7 @@ service cloud.firestore {
         && isShortString(d.get('owner', ''), 100)
         && d.get('priority', 'normal') in ['high', 'normal', 'low']
         && d.status in ['received', 'progress', 'done', 'hold']
-        // origin: 구분. in = 받은 요청, out = 우리 안건. 없으면 받은 요청으로 봅니다.
+        // origin: 구분. in = 소통 요청, out = 소통 필요. 없으면 소통 요청으로 봅니다.
         && d.get('origin', 'in') in ['in', 'out']
         && isDateOrEmpty(d.get('dueDate', ''))
         && isDateOrEmpty(d.get('completedAt', ''))

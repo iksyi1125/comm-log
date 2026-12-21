@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.7';
+const APP_VERSION = '2026.12.21.8';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -9,10 +9,10 @@ const STATUS = {
   done: { label: '완료' },
 };
 const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
-// 구분: 받은 요청(in)과 우리 안건(out). 값이 없는 기존 기록은 받은 요청으로 봅니다.
-const ORIGIN = { in: '받은 요청', out: '우리 안건' };
+// 구분: 소통 요청(in)과 소통 필요(out). 값이 없는 기존 기록은 소통 요청으로 봅니다.
+const ORIGIN = { in: '소통 요청', out: '소통 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
-const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">우리 안건</span>' : '');
+const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">소통 필요</span>' : '');
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
 const SOON_DAYS = 7;
@@ -713,7 +713,7 @@ function renderForm(view, rec) {
   view.innerHTML = `
     <form id="recForm" class="form-wrap" autocomplete="off">
       ${demoBar()}
-      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">받은 요청은 상대 쪽에서 요청한 건이고, 우리 안건은 우리 필요로 소통해야 하는 건입니다.</div></div>
+      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">소통 요청은 상대 쪽에서 요청한 건이고, 소통 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자</span>
         <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="__etc">기타</button></div>
@@ -759,7 +759,7 @@ async function saveForm(rec) {
     priority: v.priority || 'normal', status: v.status || 'received', dueDate: v.dueDate, owner: v.owner,
   };
   const origin = v.origin === 'out' ? 'out' : 'in';
-  // 구분 값은 필요한 경우에만 저장합니다(받은 요청인 새 기록에는 넣지 않음).
+  // 구분 값은 필요한 경우에만 저장합니다(소통 요청인 새 기록에는 넣지 않음).
   if (rec ? og(rec) !== origin || rec.origin : origin === 'out') data.origin = origin;
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
