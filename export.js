@@ -140,6 +140,7 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
 .tag,.st,.due{display:inline-block;border-radius:3px;padding:1px 8px;font-size:11px;font-weight:800;white-space:nowrap}
 .tag{background:var(--tint);color:#5c5449;font-weight:700}
 .tag.og{background:#fff;color:#9a7636;border:1px solid #b08d4f;padding:1px 6px;border-radius:3px;font-size:11px}
+.tag.og.og-in{background:#2b2622;color:#fff;border-color:#2b2622}
 .tg{display:inline-block;font-size:12px;font-weight:700;color:#6f675e;border:1px solid var(--line);background:#fff;border-radius:3px;padding:1px 6px;margin:1px 4px 1px 0;white-space:nowrap}
 .tg.ok{color:#35603f;background:#edf3ee;border-color:transparent}
 .og-panels{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}.og-panels .summary{margin-top:0}
@@ -296,7 +297,7 @@ function recHTML(r, P, nameOf) {
     : '<span style="color:#c3bcae">-</span>';
   return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-origin="${og(r)}" data-cat="${esc(r.category || '')}"><summary class="cols">
     <span class="d">${shortDate(r.date)}</span><span>${tgCells(r)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">노경 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}<span class="tag og og-${og(r)}">${ORIGIN[og(r)]}</span> ${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
     <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${dueCell}</span><span>${esc(r.owner)}</span>
     <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary>
     <div class="body">
@@ -322,7 +323,7 @@ function overRowsHTML(list, P) {
     ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
       return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
         <span class="d">${shortDate(r.date)}</span><span>${tgCells(r)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">노경 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}<span class="tag og og-${og(r)}">${ORIGIN[og(r)]}</span> ${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
         <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${shortDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span><span>${esc(r.owner)}</span>
         <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary></div>`; }).join('')}</div>`;
 }

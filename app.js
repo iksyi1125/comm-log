@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.12';
+const APP_VERSION = '2026.12.21.13';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -11,7 +11,7 @@ const STATUS_KEYS = ['progress', 'hold', 'done'];
 // 구분: 조합 요청(in)과 노경 필요(out). 값이 없는 기존 기록은 조합 요청으로 봅니다.
 const ORIGIN = { in: '조합 요청', out: '노경 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
-const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">노경 필요</span>' : '');
+const originTag = (r) => `<span class="tag og og-${og(r)}">${ORIGIN[og(r)]}</span>`;
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
 const SOON_DAYS = 7;

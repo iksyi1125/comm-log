@@ -406,6 +406,8 @@ html, body, .page{ overscroll-behavior-y:contain; }
 
 /* 구분: 우리 안건 표시 */
 .tag.og{ background:#fff; color:var(--accent-text); border:1px solid var(--accent); padding:1px 7px; }
+.tag.og.og-in{ background:var(--ink); color:#fff; border-color:var(--ink); }
+.d-hero .tag.og.og-in{ background:#fff; color:var(--ink); border-color:#fff; }
 
 /* 구분별 현황 */
 .ov-date{ font-size:12px; font-weight:700; color:var(--text-3); margin:0 0 8px; }
