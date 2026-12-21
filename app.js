@@ -1,7 +1,8 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
+import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.21.14';
+const APP_VERSION = '2026.12.21.15';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -162,6 +163,59 @@ async function createFirebaseDB() {
     deleteMember(email) { return fb.deleteDoc(fb.doc(db, 'members', email)); },
     saveSettings(data) { return fb.setDoc(fb.doc(db, 'config', 'settings'), { ...data, ...meta() }); },
   };
+  // ── 우회 연결 ──────────────────────────────────────────────
+  // 이 네트워크에서 저장소 주소가 막혀 있을 때만 구글 앱스 스크립트를 거쳐서 읽고 씁니다.
+  const RELAY_FLAG = 'unionlog-relay';
+  const forceRelay = params.has('relay');
+  const relay = MAIL_ENDPOINT ? createRelayDB({ endpoint: MAIL_ENDPOINT, projectId: cfg.projectId, getToken: () => api.getIdToken(), getMe: () => S.me }) : null;
+  const direct = {};
+  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
+    direct[k] = api[k];
+    api[k] = (...a) => (api.mode === 'relay' ? relay[k](...a) : direct[k](...a));
+  }
+  api.mode = 'direct';
+  api.relayNote = '';
+  api.onRelayState = (cb) => { if (relay) relay.onState(cb); };
+  api.refresh = () => (api.mode === 'relay' ? relay.refresh() : Promise.resolve());
+  const directSignOut = api.signOut;
+  api.signOut = () => { if (relay) relay.stop(); api.mode = 'direct'; return directSignOut(); };
+  /**
+   * 연결 방식을 정합니다. 저장소에 직접 닿으면 직접 연결, 닿지 못하고 스크립트에는 닿으면 우회 연결입니다.
+   * 결과의 me는 명단 문서(없으면 null)이며, 여기서 확인하지 못했으면 undefined입니다.
+   */
+  api.connect = async (email) => {
+    if (relay) relay.stop();
+    api.mode = 'direct'; api.relayNote = '';
+    if (!relay) return { me: undefined };
+    if (!navigator.onLine && !forceRelay) return { me: undefined };
+    let idToken = null;
+    try { idToken = await api.getIdToken(); } catch (e) { idToken = null; }
+    if (!idToken) return { me: undefined };
+    if (!forceRelay) {
+      let remembered = false;
+      try { remembered = localStorage.getItem(RELAY_FLAG) === '1'; } catch (e) { remembered = false; }
+      const pr = await probeDirect({
+        restBase: useEmulator ? 'http://127.0.0.1:8080/v1' : 'https://firestore.googleapis.com/v1',
+        projectId: cfg.projectId, email, idToken, timeout: remembered ? 3000 : 6000,
+      });
+      if (pr.reachable) {
+        try { localStorage.removeItem(RELAY_FLAG); } catch (e) { /* 저장 공간을 쓸 수 없는 환경 */ }
+        return { me: pr.me };
+      }
+    }
+    try {
+      const me = await relay.getMe(email);
+      api.mode = 'relay';
+      if (!forceRelay) { try { localStorage.setItem(RELAY_FLAG, '1'); } catch (e) { /* 저장 공간을 쓸 수 없는 환경 */ } }
+      return { me };
+    } catch (e) {
+      console.error(e);
+      if (e.code === 'relay-old-script') api.relayNote = 'old-script';
+      else if (e.code === 'relay-unreachable') api.relayNote = 'unreachable';
+      else { api.mode = 'relay'; throw e; }
+      return { me: undefined };
+    }
+  };
   if (useEmulator) {
     // 로컬 시험용: 에뮬레이터에서만 가짜 Google 계정으로 로그인합니다.
     window.__testSignIn = async (email) => {
@@ -256,7 +310,7 @@ function seedDemo() {
 const S = {
   db: null, user: null, me: null,
   records: [], members: [], settings: { categories: [] },
-  loaded: false, sync: 'connecting',
+  loaded: false, sync: 'connecting', relay: false, relayBusy: false,
   filters: { q: '', status: 'open', cat: '', origin: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
   draft: { id: '', text: '', date: '', targets: [], people: [], etc: '', note: null }, histOpen: '',
@@ -341,6 +395,7 @@ function renderShell() {
         <h2 id="viewTitle">개요</h2>
         <span class="sync-dot" id="syncDot" title="동기화 상태"></span>
         <span class="sync-text" id="syncText" hidden></span>
+        <button class="relay-btn" id="relayBtn" data-act="relayRefresh" title="우회 연결 중입니다. 다른 사람이 입력한 내용은 자동으로 반영되지 않으므로, 이 단추를 눌러 다시 불러옵니다." hidden>우회 연결 · 새로 고침</button>
         <span class="sp"></span>
         <button class="my-btn mobile-only" data-go="#/my" data-nav="my" title="나와 관련된 기록">MY</button>
         <button class="icon-btn" data-act="quick" data-q="alert" title="납기 알림: 납기가 지났거나 임박한 기록 보기" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
@@ -370,6 +425,12 @@ function updateChrome() {
   if (dot) {
     dot.className = 'sync-dot ' + ({ ok: 'ok', pending: 'pending', error: 'err' }[S.sync] || '');
     dot.title = { ok: '저장소와 연결됨', pending: '저장 중', error: '연결 오류', connecting: '연결 중', offline: '오프라인' }[S.sync] || '';
+  }
+  const rb = $('#relayBtn');
+  if (rb) {
+    rb.hidden = !S.relay;
+    rb.disabled = S.relayBusy;
+    rb.textContent = S.relayBusy ? '우회 연결 · 불러오는 중' : '우회 연결 · 새로 고침';
   }
   if (txt) {
     txt.hidden = !['error', 'offline'].includes(S.sync);
@@ -952,6 +1013,7 @@ const actions = {
   },
   async signout() { await S.db.signOut(); },
   retryAccess() { checkAccess(); },
+  async relayRefresh() { if (S.db.refresh) await S.db.refresh(); },
   back() { if (history.length > 1 && sessionStorage.getItem('inApp')) history.back(); else location.hash = '#/records'; },
   meeting() {
     S.meeting = !S.meeting;
@@ -1412,8 +1474,13 @@ async function checkAccess() {
   const u = S.user; if (!u) return;
   renderLoading('권한을 확인하는 중');
   let me = null;
+  S.relay = false; S.relayBusy = false;
   try {
-    me = await Promise.race([
+    // 저장소에 직접 닿는지 먼저 확인하고, 막혀 있으면 우회 연결로 전환합니다.
+    const c = S.db.connect ? await S.db.connect(u.email) : { me: undefined };
+    if (S.user !== u) return;
+    S.relay = S.db.mode === 'relay';
+    me = c.me !== undefined ? c.me : await Promise.race([
       S.db.getMe(u.email),
       new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), 20000)),
     ]);
@@ -1426,6 +1493,14 @@ async function checkAccess() {
   if (S.user !== u) return;
   if (!me) { renderDenied(u.email); return; }
   S.me = { ...me, name: me.name || u.name };
+  if (S.relay) {
+    S.db.onRelayState((st) => {
+      S.relayBusy = st === 'loading';
+      if (st === 'ok') S.sync = 'ok';
+      if (st === 'error') S.sync = 'error';
+      updateChrome();
+    });
+  }
   renderShell();
   if (!location.hash) history.replaceState(null, '', '#/overview');
   route(true);
@@ -1452,11 +1527,16 @@ async function renderConnError(email, e) {
     ]);
   } catch (err) { blocked = true; }
   if (S.me || !S.user || S.user.email !== email) return;
-  draw(blocked
+  const note = S.db.relayNote === 'old-script'
+    ? '<br><br>우회 연결도 시도했지만, 구글 앱스 스크립트가 이전 버전이라 사용할 수 없었습니다. 스크립트 편집기에 새 코드를 붙여 넣고 "배포 관리 › 수정 › 새 버전"으로 다시 배포해야 합니다.'
+    : S.db.relayNote === 'unreachable'
+      ? '<br><br>우회 연결(구글 앱스 스크립트 경유)도 시도했지만, 이 네트워크에서는 스크립트 주소(script.google.com, script.googleusercontent.com)에도 닿지 못했습니다.'
+      : '';
+  draw((blocked
     ? '이 네트워크에서 데이터 저장소 주소(firestore.googleapis.com)로 가는 접속이 차단된 것으로 보입니다. 사내망처럼 인터넷이 제한된 환경에서 나타나는 증상이며, 다른 네트워크(휴대폰 등)에서는 정상적으로 열립니다.'
     : (e && e.code === 'permission-denied'
       ? '저장소가 이 요청을 거부했습니다. Firebase 보안 규칙이 올바르게 게시되어 있는지 확인이 필요합니다.'
-      : '저장소 주소에는 닿았지만 응답을 받지 못했습니다. 네트워크의 보안 장비가 실시간 연결을 막고 있거나 일시적인 장애일 수 있습니다. 잠시 후 다시 시도해 주세요.'));
+      : '저장소 주소에는 닿았지만 응답을 받지 못했습니다. 네트워크의 보안 장비가 실시간 연결을 막고 있거나 일시적인 장애일 수 있습니다. 잠시 후 다시 시도해 주세요.')) + note);
 }
 
 async function boot() {

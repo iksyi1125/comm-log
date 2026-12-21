@@ -7,6 +7,11 @@
  * 3) 앱에서 선택한 명단의 사람(회사 메일 또는 로그인 메일)과, 직접 입력한 주소로 첨부 메일을 보냅니다.
  * 직접 입력한 주소로 보내는 기능은 아래 ALLOW_EXTRA 값을 false로 바꾸면 꺼집니다.
  * 끄면 명단에 등록된 주소로만 발송됩니다.
+ *
+ * 우회 연결(버전 3부터): 사내망처럼 데이터 저장소 주소가 막힌 곳에서는 앱이 이 스크립트를 거쳐서
+ * 기록을 읽고 씁니다. 스크립트는 앱이 보낸 로그인 증명을 그대로 붙여서 이 프로젝트의 저장소에만
+ * 요청을 전달하므로, 직접 연결할 때와 똑같은 보안 규칙이 적용됩니다(스크립트 자체에는 저장소 권한이 없습니다).
+ * 이 기능은 아래 ALLOW_RELAY 값을 false로 바꾸면 꺼집니다.
  */
 
 // Firebase 프로젝트 정보 (firebase-config.js의 apiKey, projectId와 같은 값)
@@ -20,6 +25,8 @@ const MIN_INTERVAL_SEC = 20;             // 같은 계정의 연속 발송 간�
 const MAX_RECIPIENTS = 30;               // 한 번에 보낼 수 있는 받는 사람 수
 const ALLOW_EXTRA = true;                // 명단에 없는 주소를 직접 입력해서 보내는 기능
 const MAX_EXTRA = 5;                     // 직접 입력할 수 있는 주소 수
+const ALLOW_RELAY = true;                // 저장소 주소가 막힌 네트워크를 위한 우회 연결
+const MAX_RELAY_CALLS = 6;               // 우회 연결 요청 한 건에 담을 수 있는 호출 수
 
 function doPost(e) {
   try {
@@ -30,7 +37,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return reply_({ ok: true, service: 'mail', v: 2, extra: ALLOW_EXTRA, ready: isConfigured_() });
+  return reply_({ ok: true, service: 'mail', v: 3, extra: ALLOW_EXTRA, relay: ALLOW_RELAY, ready: isConfigured_() });
 }
 
 function handle_(e) {
@@ -39,6 +46,7 @@ function handle_(e) {
   if (!raw || raw.length > MAX_BODY_CHARS) return { ok: false, code: 'bad-request' };
   let req;
   try { req = JSON.parse(raw); } catch (err) { return { ok: false, code: 'bad-request' }; }
+  if (req && req.op === 'fs') return relay_(req);
   if (!req || typeof req.idToken !== 'string' || typeof req.html !== 'string' || typeof req.xlsx !== 'string' || !Array.isArray(req.to)) {
     return { ok: false, code: 'bad-request' };
   }
@@ -106,6 +114,40 @@ function handle_(e) {
     name: '소통기록',
   });
   return { ok: true, to: recipients.map(mask_) };
+}
+
+/**
+ * 우회 연결: 앱의 요청을 이 프로젝트의 Firestore로 전달합니다.
+ * - 전달할 수 있는 곳은 이 프로젝트의 문서 주소뿐이며, 다른 주소로는 보낼 수 없습니다.
+ * - 호출한 사람의 로그인 증명을 그대로 붙여서 보내므로 허용 여부는 Firestore 보안 규칙이 판단합니다.
+ *   명단에 없는 계정이나 증명이 없는 요청은 Firestore가 거부합니다.
+ */
+function relay_(req) {
+  if (!ALLOW_RELAY) return { ok: false, code: 'relay-off' };
+  const tok = req.idToken;
+  if (typeof tok !== 'string' || tok.length < 100 || tok.length > 5000 || tok.split('.').length !== 3) return { ok: false, code: 'unauthenticated' };
+  if (!Array.isArray(req.calls) || !req.calls.length || req.calls.length > MAX_RELAY_CALLS) return { ok: false, code: 'bad-call' };
+  const base = 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(FIREBASE_PROJECT_ID) + '/databases/(default)/documents';
+  const GET_PATH = /^\/(records|members|config\/settings)(\/[A-Za-z0-9_.%+\-]+)?(\?[A-Za-z0-9_=&.%\-]*)?$/;
+  const requests = [];
+  for (var i = 0; i < req.calls.length; i++) {
+    const c = req.calls[i] || {};
+    const path = String(c.path || '');
+    if (path.indexOf('..') >= 0 || /%2f|%2e|%5c/i.test(path)) return { ok: false, code: 'bad-call' };
+    if (c.method === 'GET' && GET_PATH.test(path)) {
+      requests.push({ url: base + path, method: 'get', headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+    } else if (c.method === 'POST' && (path === ':commit' || path === ':runQuery') && c.body && typeof c.body === 'object') {
+      requests.push({ url: base + path, method: 'post', contentType: 'application/json', payload: JSON.stringify(c.body), headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+    } else {
+      return { ok: false, code: 'bad-call' };
+    }
+  }
+  const res = UrlFetchApp.fetchAll(requests).map(function (r) {
+    var body;
+    try { body = JSON.parse(r.getContentText()); } catch (err) { body = null; }
+    return { status: r.getResponseCode(), body: body };
+  });
+  return { ok: true, res: res };
 }
 
 function isConfigured_() {
