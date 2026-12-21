@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.13';
+const APP_VERSION = '2026.12.21.14';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -856,15 +856,6 @@ function renderSettings(view) {
         <button class="btn sm" data-act="signout">로그아웃</button>
       </div></div>
 
-      <div class="eyebrow">알림</div>
-      <div class="card">
-        <div class="tip" style="margin-bottom:12px">앱을 열 때 납기가 지난 기록이 있으면 화면 위쪽 종 모양 아이콘과 개요 화면에 빨간색으로 표시합니다. 이 기기에서 알림을 허용하면 앱 아이콘 배지와 알림 창으로도 알려 드립니다. 앱을 열지 않은 상태에서 받는 알림은 아직 지원하지 않습니다.</div>
-        ${notifState === 'granted' ? '<div class="note info">이 기기에서 알림을 받도록 설정되어 있습니다.</div>'
-          : notifState === 'denied' ? '<div class="note err">이 기기에서 알림이 차단되어 있습니다. 기기 설정에서 이 앱의 알림을 허용해 주세요.</div>'
-          : notifState === 'unsupported' ? `<div class="note info">이 브라우저는 알림을 지원하지 않습니다.${/iPhone|iPad/.test(navigator.userAgent) && !standalone ? ' 아이폰은 홈 화면에 앱을 설치한 뒤에 알림을 켤 수 있습니다.' : ''}</div>`
-          : '<button class="btn dark" style="width:100%" data-act="notif">이 기기에서 알림 받기</button>'}
-      </div>
-
       <div class="eyebrow">회의 자료 내보내기</div>
       <div class="card">
         <button class="btn dark" style="width:100%" data-act="export">회의 자료 만들기 (HTML + 엑셀)</button>
@@ -912,6 +903,16 @@ function renderSettings(view) {
         ${S.installEvt ? '<button class="btn dark" style="width:100%;margin-bottom:10px" data-act="install">이 기기에 앱 설치</button>' : ''}
         <div class="body-text" style="font-size:13px;line-height:1.7">· 아이폰: Safari 아래쪽 공유 단추 › 홈 화면에 추가<br>· 안드로이드: Chrome 오른쪽 위 ⋮ › 앱 설치(홈 화면에 추가)<br>· PC: Chrome이나 Edge 주소창 오른쪽의 설치 아이콘</div>`}
       </div>
+
+      <div class="eyebrow">알림</div>
+      <div class="card">
+        <div class="tip" style="margin-bottom:12px">앱을 열 때 납기가 지난 기록이 있으면 화면 위쪽 종 모양 아이콘과 개요 화면에 빨간색으로 표시합니다. 이 기기에서 알림을 허용하면 앱 아이콘 배지와 알림 창으로도 알려 드립니다. 앱을 열지 않은 상태에서 받는 알림은 아직 지원하지 않습니다.</div>
+        ${notifState === 'granted' ? '<div class="note info">이 기기에서 알림을 받도록 설정되어 있습니다.</div>'
+          : notifState === 'denied' ? '<div class="note err">이 기기에서 알림이 차단되어 있습니다. 기기 설정에서 이 앱의 알림을 허용해 주세요.</div>'
+          : notifState === 'unsupported' ? `<div class="note info">이 브라우저는 알림을 지원하지 않습니다.${/iPhone|iPad/.test(navigator.userAgent) && !standalone ? ' 아이폰은 홈 화면에 앱을 설치한 뒤에 알림을 켤 수 있습니다.' : ''}</div>`
+          : '<button class="btn dark" style="width:100%" data-act="notif">이 기기에서 알림 받기</button>'}
+      </div>
+
       <div class="version">앱 ${APP_VERSION}${DEMO ? ' · 미리보기 모드' : ''}</div>
     </div>`;
   view.querySelectorAll('form [name]').forEach((el) => {
