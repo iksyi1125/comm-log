@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.5';
+const APP_VERSION = '2026.12.21.6';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
