@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.4';
+const APP_VERSION = '2026.12.22.5';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -1427,7 +1427,7 @@ function showModal(html) {
 }
 async function exportPack() {
   if (!S.records.length) { toast('내보낼 기록이 없습니다.', true); return; }
-  showModal('<div class="spinner"></div><p style="text-align:center;margin:0;color:var(--text-3);font-size:13px">회의 자료를 만드는 중입니다.</p>');
+  showModal('<div class="spinner"></div><p style="text-align:center;margin:0;color:var(--text-3);font-size:13px">내보낼 파일을 만드는 중입니다.</p>');
   try {
     const mod = await import('./export.js');
     S.pack = await mod.buildPack({ records: S.records.map((r) => ({ ...r })), nameOf, author: S.me.name || S.me.email, now: new Date() });
@@ -1441,7 +1441,7 @@ async function exportPack() {
     canShareAny = canShareBoth || !!(navigator.canShare && (navigator.canShare({ files: [html] }) || navigator.canShare({ files: [xlsx] })));
   } catch (e) { /* 공유를 지원하지 않는 브라우저 */ }
   showModal(`
-    <h3>회의 자료가 준비되었습니다</h3>
+    <h3>내보내기 완료</h3>
     <p class="modal-sub">전체 ${counts.total}건 (미해결 ${counts.open}건, 해결 ${counts.done}건)</p>
     <div class="file-row"><div class="fi">HTML</div><div class="fn"><b>${esc(html.name)}</b><span>회의 화면용 · 인터넷 없이 열림 · ${fileSize(html.size)}</span></div><button class="btn sm" data-act="packSave" data-k="html">저장</button></div>
     <div class="file-row"><div class="fi x">XLSX</div><div class="fn"><b>${esc(xlsx.name)}</b><span>요약, 미해결, 해결, F/up 내역 시트 · ${fileSize(xlsx.size)}</span></div><button class="btn sm" data-act="packSave" data-k="xlsx">저장</button></div>
