@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.21.16';
+const APP_VERSION = '2026.12.22.1';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -78,6 +78,7 @@ const ICON = {
   meet: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16.5V20"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
 const GOOGLE_G = '<svg class="g-logo" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
@@ -426,7 +427,8 @@ function renderShell() {
         <h2 id="viewTitle">개요</h2>
         <span class="sync-dot" id="syncDot" title="동기화 상태"></span>
         <span class="sync-text" id="syncText" hidden></span>
-        <button class="relay-btn" id="relayBtn" data-act="relayRefresh" title="우회 연결 중입니다. 다른 사람이 입력한 내용은 자동으로 반영되지 않으므로, 이 단추를 눌러 다시 불러옵니다." hidden>우회 연결 · 새로 고침</button>
+        <span class="relay-tag" id="relayTag" title="사내 PC처럼 저장소에 직접 연결할 수 없는 곳에서 접속 중입니다. 다른 사람이 입력한 내용은 1분마다 자동으로 반영됩니다." hidden>사내 PC 접속 중</span>
+        <button class="relay-btn" id="relayBtn" data-act="relayRefresh" title="새로 고침: 다른 사람이 입력한 내용을 지금 다시 불러옵니다" aria-label="새로 고침" hidden>${ICON.refresh}</button>
         <span class="sp"></span>
         <button class="my-btn mobile-only" data-go="#/my" data-nav="my" title="나와 관련된 기록">MY</button>
         <button class="icon-btn" data-act="quick" data-q="alert" title="납기 알림: 납기가 지났거나 임박한 기록 보기" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
@@ -461,7 +463,8 @@ function updateChrome() {
   if (rb) {
     rb.hidden = !S.relay;
     rb.disabled = S.relayBusy;
-    rb.textContent = S.relayBusy ? '우회 연결 · 불러오는 중' : '우회 연결 · 새로 고침';
+    rb.classList.toggle('busy', S.relayBusy);
+    const tag = $('#relayTag'); if (tag) tag.hidden = !S.relay;
   }
   if (txt) {
     txt.hidden = !['error', 'offline'].includes(S.sync);
