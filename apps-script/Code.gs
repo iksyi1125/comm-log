@@ -4,9 +4,9 @@
  * 앱에서 "메일로 보내기"를 누르면 이 스크립트가 호출됩니다.
  * 1) 로그인 증명(ID 토큰)이 이 앱의 Firebase 프로젝트에서 발급된 것인지 확인하고
  * 2) 그 계정이 허용 명단(members)에 있는지 확인한 다음
- * 3) 앱에서 선택한 받는 사람 중 허용 명단에 있는 사람에게만 첨부 메일을 보냅니다.
- * 받는 주소는 명단에 등록된 값(받는 메일 주소, 없으면 로그인 이메일)에서만 가져오므로,
- * 호출하는 쪽에서 명단 밖의 주소를 지정할 수 없습니다.
+ * 3) 앱에서 선택한 명단의 사람(회사 메일 또는 로그인 메일)과, 직접 입력한 주소로 첨부 메일을 보냅니다.
+ * 직접 입력한 주소로 보내는 기능은 아래 ALLOW_EXTRA 값을 false로 바꾸면 꺼집니다.
+ * 끄면 명단에 등록된 주소로만 발송됩니다.
  */
 
 // Firebase 프로젝트 정보 (firebase-config.js의 apiKey, projectId와 같은 값)
@@ -18,6 +18,8 @@ const APP_ORIGIN = 'https://iksyi1125.github.io/comm-log/';
 const MAX_BODY_CHARS = 14 * 1024 * 1024; // 요청 한 건의 최대 크기
 const MIN_INTERVAL_SEC = 20;             // 같은 계정의 연속 발송 간격
 const MAX_RECIPIENTS = 30;               // 한 번에 보낼 수 있는 받는 사람 수
+const ALLOW_EXTRA = true;                // 명단에 없는 주소를 직접 입력해서 보내는 기능
+const MAX_EXTRA = 5;                     // 직접 입력할 수 있는 주소 수
 
 function doPost(e) {
   try {
@@ -28,7 +30,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return reply_({ ok: true, service: 'mail', ready: isConfigured_() });
+  return reply_({ ok: true, service: 'mail', v: 2, extra: ALLOW_EXTRA, ready: isConfigured_() });
 }
 
 function handle_(e) {
@@ -50,12 +52,20 @@ function handle_(e) {
   const member = members && members[user.email];
   if (!member) return { ok: false, code: 'forbidden' };
 
-  // 받는 사람: 명단에 있는 사람만 인정합니다.
-  const seen = {};
-  const recipients = req.to
+  // 받는 사람 1: 명단에 있는 사람. 회사 메일이 등록되어 있으면 회사 메일로,
+  // toLogin에 들어 있는 사람은 로그인 메일로 보냅니다.
+  const toLogin = {};
+  (Array.isArray(req.toLogin) ? req.toLogin : []).forEach(function (id) { if (typeof id === 'string') toLogin[id.toLowerCase()] = true; });
+  const fromMembers = req.to
     .filter(function (id) { return typeof id === 'string'; })
-    .map(function (id) { const m = members[id.toLowerCase()]; return m ? (m.mail || m.id) : null; })
-    .filter(function (addr) { if (!addr || seen[addr]) return false; seen[addr] = true; return true; })
+    .map(function (id) { const m = members[id.toLowerCase()]; return m ? (toLogin[m.id] ? m.id : (m.mail || m.id)) : null; });
+  // 받는 사람 2: 직접 입력한 주소 (ALLOW_EXTRA가 true일 때만)
+  const extra = (ALLOW_EXTRA && Array.isArray(req.extra) ? req.extra : [])
+    .filter(function (a) { return typeof a === 'string' && a.length <= 120 && /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/.test(a); })
+    .slice(0, MAX_EXTRA);
+  const seen = {};
+  const recipients = fromMembers.concat(extra)
+    .filter(function (addr) { if (!addr) return false; const k = addr.toLowerCase(); if (seen[k]) return false; seen[k] = true; return true; })
     .slice(0, MAX_RECIPIENTS);
   if (!recipients.length) return { ok: false, code: 'no-recipient' };
 

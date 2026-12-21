@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.8';
+const APP_VERSION = '2026.12.21.9';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -830,10 +830,10 @@ function renderSettings(view) {
       ${isAdmin() ? `
       <div class="eyebrow">사용자 명단 · 관리자</div>
       <div class="card">
-        <div class="hint" style="margin:0 0 6px">명단에 있는 Google 계정만 로그인할 수 있습니다. 관리자는 명단과 카테고리를 관리하고, 편집자는 기록을 작성·수정하며, 열람자는 보기만 할 수 있습니다. 회의 자료를 로그인 계정이 아닌 다른 주소(예: 회사 메일)로 받을 사람은 "메일" 단추로 받는 주소를 등록합니다.</div>
+        <div class="hint" style="margin:0 0 6px">명단에 있는 Google 계정만 로그인할 수 있습니다. 관리자는 명단과 카테고리를 관리하고, 편집자는 기록을 작성·수정하며, 열람자는 보기만 할 수 있습니다. "메일" 단추로 회원마다 회사 메일을 등록해 두면, 회의 자료를 보낼 때 회사 메일과 로그인 메일 중에서 고를 수 있습니다.</div>
         ${members.map((m) => `<div class="mem-row">
-          <div class="who"><b>${esc(m.name || m.email.split('@')[0])}${m.email === me.email ? ' (나)' : ''}</b><span>${esc(m.email)}${m.mail ? ` · 받는 메일 ${esc(m.mail)}` : ''}</span></div>
-          <button class="btn sm" data-act="editMail" data-email="${esc(m.email)}" title="회의 자료를 받을 메일 주소">메일</button>
+          <div class="who"><b>${esc(m.name || m.email.split('@')[0])}${m.email === me.email ? ' (나)' : ''}</b><span>${esc(m.email)}${m.mail ? ` · 회사 메일 ${esc(m.mail)}` : ''}</span></div>
+          <button class="btn sm" data-act="editMail" data-email="${esc(m.email)}" title="회의 자료를 받을 회사 메일 주소">메일</button>
           <select class="input" data-act-change="role" data-email="${esc(m.email)}" ${m.email === me.email ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${m.email === me.email ? '<span style="width:32px"></span>' : `<button class="x-btn" data-act="delMember" data-email="${esc(m.email)}" title="명단에서 삭제">×</button>`}
         </div>`).join('')}
@@ -1009,8 +1009,8 @@ const actions = {
   editMail(el) {
     const m = S.members.find((x) => x.email === el.dataset.email); if (!m) return;
     showModal(`
-      <h3>받는 메일 주소</h3>
-      <p class="modal-sub">${esc(m.name || m.email)} 님이 회의 자료를 받을 주소입니다. 비워 두면 로그인 계정(${esc(m.email)})으로 보냅니다.</p>
+      <h3>회사 메일 주소</h3>
+      <p class="modal-sub">${esc(m.name || m.email)} 님이 회의 자료를 받을 회사 메일 주소입니다. 등록해 두면 보낼 때 회사 메일과 로그인 메일(${esc(m.email)}) 중에서 고를 수 있습니다.</p>
       <form id="mailForm" autocomplete="off">
         <input class="input" name="mail" type="email" maxlength="120" placeholder="예: 이름@회사.com" value="${esc(m.mail || '')}">
         <button class="btn primary" type="submit" style="width:100%;margin-top:12px">저장</button>
@@ -1021,18 +1021,25 @@ const actions = {
       e.preventDefault();
       const mail = f.mail.value.trim();
       if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { toast('메일 주소를 확인해 주세요.', true); return; }
-      try { await S.db.setMember(m.email, { name: m.name || '', role: m.role, mail }); closeModal(); toast('받는 메일 주소를 저장했습니다.'); }
+      try { await S.db.setMember(m.email, { name: m.name || '', role: m.role, mail }); closeModal(); toast('회사 메일 주소를 저장했습니다.'); }
       catch (err) { toast(err && err.code === 'permission-denied' ? '저장하지 못했습니다. 보안 규칙을 새 버전으로 게시했는지 확인해 주세요.' : saveErrorText(err), true); }
     });
   },
   async packMail(el) {
     if (!S.pack || el.disabled) return;
-    const to = [...document.querySelectorAll('#mailTo input:checked')].map((x) => x.value);
-    if (!to.length) { toast('받는 사람을 한 명 이상 선택해 주세요.', true); return; }
+    const rows = [...document.querySelectorAll('#mailTo .mt-row')].filter((row) => row.querySelector('input[type=checkbox]').checked);
+    const to = rows.map((row) => row.dataset.id);
+    // 회사 메일이 등록된 사람 중에서 로그인 메일로 받도록 고른 사람
+    const toLogin = rows.filter((row) => { const s = row.querySelector('select'); return s && s.value === 'login'; }).map((row) => row.dataset.id);
+    const extra = [...new Set((($('#mailExtra') || {}).value || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+    const bad = extra.filter((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) || x.length > 120);
+    if (bad.length) { toast(`메일 주소를 확인해 주세요: ${bad[0]}`, true); return; }
+    if (extra.length > MAIL_MAX_EXTRA) { toast(`직접 입력하는 주소는 ${MAIL_MAX_EXTRA}개까지 가능합니다.`, true); return; }
+    if (!to.length && !extra.length) { toast('받는 사람을 선택하거나 주소를 입력해 주세요.', true); return; }
     const label = el.textContent;
     el.disabled = true; el.textContent = '보내는 중입니다…';
     try {
-      const res = await sendPackMail(S.pack, to);
+      const res = await sendPackMail(S.pack, { to, toLogin, extra });
       if (res.ok) {
         el.textContent = '메일을 보냈습니다';
         const box = $('#mailResult');
@@ -1164,7 +1171,10 @@ const MAIL_ERRORS = {
   'not-configured': '메일 발송 스크립트의 설정이 아직 완료되지 않았습니다.',
   'bad-request': '자료가 너무 크거나 형식이 맞지 않아 보내지 못했습니다.',
   'no-recipient': '선택한 받는 사람이 명단에 없습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.',
+  'old-script': '메일 발송 스크립트가 이전 버전입니다. 스크립트 코드를 새 버전으로 바꾸어 배포한 뒤에 주소 선택과 직접 입력을 쓸 수 있습니다.',
+  'extra-off': '발송 스크립트에서 주소 직접 입력이 꺼져 있습니다.',
 };
+const MAIL_MAX_EXTRA = 5;
 const mailReady = () => !!(MAIL_ENDPOINT && S.db && S.db.getIdToken);
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -1174,12 +1184,19 @@ function fileToBase64(file) {
     fr.readAsDataURL(file);
   });
 }
-async function sendPackMail(pack, to) {
+async function sendPackMail(pack, { to, toLogin, extra }) {
   const idToken = await S.db.getIdToken();
   if (!idToken) return { ok: false, code: 'unauthenticated' };
+  // 주소 선택이나 직접 입력은 새 버전의 스크립트에서만 처리되므로, 보내기 전에 스크립트 버전을 확인합니다.
+  if (toLogin.length || extra.length) {
+    let info = {};
+    try { info = await (await fetch(MAIL_ENDPOINT, { redirect: 'follow' })).json(); } catch (e) { info = {}; }
+    if (!(Number(info.v) >= 2)) return { ok: false, code: 'old-script' };
+    if (extra.length && !info.extra) return { ok: false, code: 'extra-off' };
+  }
   const [html, xlsx] = await Promise.all([fileToBase64(pack.html), fileToBase64(pack.xlsx)]);
   const c = pack.counts;
-  const body = JSON.stringify({ idToken, to, html, xlsx, summary: `전체 ${c.total}건 (미해결 ${c.open}건, 해결 ${c.done}건)` });
+  const body = JSON.stringify({ idToken, to, toLogin, extra, html, xlsx, summary: `전체 ${c.total}건 (미해결 ${c.open}건, 해결 ${c.done}건)` });
   // 앱스 스크립트는 사전 확인 요청(preflight)을 받지 못하므로 text/plain으로 보냅니다.
   const r = await fetch(MAIL_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, redirect: 'follow' });
   if (!r.ok) throw new Error('mail endpoint ' + r.status);
@@ -1214,7 +1231,7 @@ async function exportPack() {
     <p class="modal-sub">전체 ${counts.total}건 (미해결 ${counts.open}건, 해결 ${counts.done}건)</p>
     <div class="file-row"><div class="fi">HTML</div><div class="fn"><b>${esc(html.name)}</b><span>회의 화면용 · 인터넷 없이 열림 · ${fileSize(html.size)}</span></div><button class="btn sm" data-act="packSave" data-k="html">저장</button></div>
     <div class="file-row"><div class="fi x">XLSX</div><div class="fn"><b>${esc(xlsx.name)}</b><span>요약, 미해결, 해결, F/up 내역 시트 · ${fileSize(xlsx.size)}</span></div><button class="btn sm" data-act="packSave" data-k="xlsx">저장</button></div>
-    ${mailReady() ? `<div class="mail-to" id="mailTo"><div class="mail-to-h">받는 사람</div>${S.members.slice().sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'ko')).map((m) => `<label><input type="checkbox" value="${esc(m.email)}" ${m.email === S.me.email ? 'checked' : ''}><b>${esc(m.name || m.email.split('@')[0])}</b><span>${esc(m.mail || m.email)}</span></label>`).join('')}</div><button class="btn primary" style="width:100%;margin-top:10px" data-act="packMail">선택한 사람에게 메일 보내기</button><div class="hint" id="mailResult" style="margin-top:6px">선택한 사람의 주소로 두 파일을 바로 보냅니다.</div>` : ''}
+    ${mailReady() ? `<div class="mail-to" id="mailTo"><div class="mail-to-h">받는 사람</div>${S.members.slice().sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'ko')).map((m) => `<label class="mt-row" data-id="${esc(m.email)}"><input type="checkbox" value="${esc(m.email)}" ${m.email === S.me.email ? 'checked' : ''}><b>${esc(m.name || m.email.split('@')[0])}</b>${m.mail ? `<select class="mt-sel" aria-label="받는 주소"><option value="mail">회사 메일 · ${esc(m.mail)}</option><option value="login">로그인 메일 · ${esc(m.email)}</option></select>` : `<span>${esc(m.email)}</span>`}</label>`).join('')}</div><input class="input" id="mailExtra" type="text" inputmode="email" autocomplete="off" autocapitalize="off" placeholder="다른 주소 직접 입력 (여러 개는 쉼표로 구분)" style="margin-top:8px"><button class="btn primary" style="width:100%;margin-top:10px" data-act="packMail">메일 보내기</button><div class="hint" id="mailResult" style="margin-top:6px">선택한 사람과 직접 입력한 주소로 두 파일을 바로 보냅니다.</div>` : ''}
     ${canShareAny ? `<button class="btn${mailReady() ? '' : ' primary'}" style="width:100%;margin-top:${mailReady() ? 8 : 14}px" data-act="packShare" data-both="${canShareBoth ? 1 : 0}">${mailReady() ? '다른 앱으로 공유' : '메일 등으로 보내기'}</button>` : '<div class="hint" style="margin-top:12px">이 브라우저는 파일 공유를 지원하지 않습니다. 저장한 뒤 메일에 직접 첨부해 주세요.</div>'}
     <button class="btn" style="width:100%;margin-top:8px" data-act="closeModal">닫기</button>
     <div class="hint">내보낸 파일은 로그인 없이 누구나 열 수 있습니다. 받는 사람과 보관 위치에 유의해 주세요.</div>`);
