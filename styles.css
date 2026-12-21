@@ -402,3 +402,6 @@ html, body, .page{ overscroll-behavior-y:contain; }
 .mail-to input{ width:18px; height:18px; accent-color:var(--accent); flex:none; }
 .mail-to b{ font-weight:800; color:var(--ink-2); white-space:nowrap; }
 .mail-to span{ font-size:12px; color:var(--text-4); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+
+/* 구분: 우리 안건 표시 */
+.tag.og{ background:#fff; color:var(--accent-text); border:1px solid var(--accent); padding:1px 7px; }

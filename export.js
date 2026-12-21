@@ -4,6 +4,8 @@
 const STATUS = { received: '접수', progress: '진행 중', hold: '보류', done: '완료' };
 const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
+const ORIGIN = { in: '받은 요청', out: '우리 안건' };
+const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
 const SOON_DAYS = 7;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -51,13 +53,14 @@ function prepare(records, now) {
   const byOwner = [...owOpen.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: owOver.get(k) || 0 }));
   const chAll = group(live, 'channel', '미입력'); const chOpen = group(open, 'channel', '미입력');
   const byChannel = [...chAll.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: chOpen.get(k) || 0 }));
+  const byOrigin = ['in', 'out'].map((k) => ({ label: ORIGIN[k], n: live.filter((r) => og(r) === k).length, extra: open.filter((r) => og(r) === k).length }));
   const hasCat = live.some((r) => r.category);
   const catAll = group(live, 'category', '미분류'); const catOpen = group(open, 'category', '미분류');
   const byCat = [...catAll.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: catOpen.get(k) || 0 }));
   const months = [];
   for (let i = 5; i >= 0; i--) { const m = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`); }
   const byMonth = months.map((m) => ({ label: `${Number(m.slice(5))}월`, n: records.filter((r) => (r.date || '').startsWith(m)).length, extra: records.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(m)).length }));
-  return { today, open, done, shelved, over, soon, avgLead, onTimeRate, byStatus, byOwner, byChannel, byCat, hasCat, byMonth, total: records.length };
+  return { today, open, done, shelved, over, soon, avgLead, onTimeRate, byStatus, byOwner, byChannel, byOrigin, byCat, hasCat, byMonth, total: records.length };
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -131,6 +134,7 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
 .pri{color:var(--danger)}
 .tag,.st,.due{display:inline-block;border-radius:3px;padding:1px 8px;font-size:11px;font-weight:800;white-space:nowrap}
 .tag{background:var(--tint);color:#5c5449;font-weight:700}
+.tag.og{background:#fff;color:#9a7636;border:1px solid #b08d4f;padding:1px 6px;border-radius:3px;font-size:11px}
 .st-received{background:var(--info-bg);color:var(--info-text)}.st-progress{background:#e9eef7;color:#2f4f86}.st-done{background:var(--ok-bg);color:var(--ok-text)}.st-hold{background:#efebe6;color:var(--text2)}
 .due{background:var(--tint2);color:var(--text2);font-variant-numeric:tabular-nums}
 .due.over{background:var(--danger-bg);color:var(--danger)}.due.soon{background:var(--hot-bg);color:var(--hot)}.due.ok{background:var(--ok-bg);color:var(--ok-text)}
@@ -228,13 +232,14 @@ const HTML_JS = `
   $$('.side-nav button').forEach(function(b){b.onclick=function(){location.hash=b.getAttribute('data-view');};});
   window.addEventListener('hashchange',function(){show(location.hash.slice(1));});
   var recs=$$('#view-records details.rec');
-  var state={status:'open',cat:'',q:''};
+  var state={status:'open',cat:'',origin:'',q:''};
   function apply(){
     var n=0;
     recs.forEach(function(d){
       var st=d.getAttribute('data-status');
       var ok=(state.status==='all'||(state.status==='open'?st!=='done':st===state.status))
         &&(!state.cat||d.getAttribute('data-cat')===state.cat)
+        &&(!state.origin||d.getAttribute('data-origin')===state.origin)
         &&(!state.q||d.textContent.toLowerCase().indexOf(state.q)>=0);
       d.classList.toggle('hide',!ok); if(ok) n++;
     });
@@ -243,11 +248,13 @@ const HTML_JS = `
   }
   $$('#statusSeg button').forEach(function(b){b.onclick=function(){state.status=b.getAttribute('data-v');$$('#statusSeg button').forEach(function(x){x.classList.toggle('on',x===b);});apply();};});
   $$('#catChips .chip').forEach(function(b){b.onclick=function(){state.cat=b.getAttribute('data-v');$$('#catChips .chip').forEach(function(x){x.classList.toggle('on',x===b);});apply();};});
+  $$('#originSeg button').forEach(function(b){b.onclick=function(){state.origin=b.getAttribute('data-v');$$('#originSeg button').forEach(function(x){x.classList.toggle('on',x===b);});apply();};});
   $('#q').oninput=function(){state.q=this.value.trim().toLowerCase();apply();};
   // 개요의 줄을 누르면 기록 탭에서 같은 기록을 펼쳐서 보여 줍니다.
   $$('#view-overview [data-open]').forEach(function(a){a.onclick=function(){
     var id=a.getAttribute('data-open');
-    state.status='all';state.cat='';state.q='';$('#q').value='';
+    state.status='all';state.cat='';state.origin='';state.q='';$('#q').value='';
+    $$('#originSeg button').forEach(function(x){x.classList.toggle('on',!x.getAttribute('data-v'));});
     $$('#statusSeg button').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-v')==='all');});
     $$('#catChips .chip').forEach(function(x){x.classList.toggle('on',!x.getAttribute('data-v'));});
     apply(); location.hash='records'; show('records');
@@ -273,14 +280,15 @@ function recHTML(r, P, nameOf) {
   const dueCell = r.dueDate
     ? `${shortDate(r.dueDate)} ${r.status === 'done' ? (r.completedAt ? `<span class="due ${r.completedAt <= r.dueDate ? 'ok' : 'over'}">${r.completedAt <= r.dueDate ? '준수' : `${daysBetween(r.dueDate, r.completedAt)}일 초과`}</span>` : '') : (due ? `<span class="due ${due.cls}">${due.text}</span>` : '')}`
     : '<span style="color:#c3bcae">-</span>';
-  return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-cat="${esc(r.category || '')}"><summary class="cols">
+  return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-origin="${og(r)}" data-cat="${esc(r.category || '')}"><summary class="cols">
     <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">우리 안건</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
     <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${dueCell}</span><span>${esc(r.owner)}</span>
     <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary>
     <div class="body">
       <div><div class="eyebrow">내용</div><div class="box"><div class="text">${r.content ? esc(r.content) : '<span style="color:#a89e8d">상세 내용이 없습니다.</span>'}</div></div>
         <div class="info">
+          <div><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
           <div><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
           <div><span class="k">대상자</span><span class="v">${esc(r.channel) || '-'}</span></div>
           <div><span class="k">납기일</span><span class="v">${r.dueDate ? fullDate(r.dueDate) : '없음'}</span></div>
@@ -300,7 +308,7 @@ function overRowsHTML(list, P) {
     ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
       return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
         <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">우리 안건</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
         <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${shortDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span><span>${esc(r.owner)}</span>
         <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary></div>`; }).join('')}</div>`;
 }
@@ -346,6 +354,7 @@ function buildHTML(P, ctx) {
       ${P.over.length ? `<h2 class="alert">납기가 지난 기록 <small>${P.over.length}건</small></h2>${overRowsHTML(P.over, P)}` : ''}
       <div class="stat-grid">
         <div><h2>상태별 <small>보관 제외</small></h2>${statTable(['상태', '건수'], P.byStatus, '')}</div>
+        <div><h2>구분별</h2>${statTable(['구분', '전체', '진행 중'], P.byOrigin, '')}</div>
         <div><h2>월별 추이 <small>최근 6개월</small></h2>${statTable(['월', '접수', '완료'], P.byMonth, '')}</div>
         <div><h2>대상자별</h2>${statTable(['대상자', '전체', '진행 중'], P.byChannel, '아직 기록이 없습니다.')}</div>
         <div><h2>F/up 담당별 <small>진행 중인 기록</small></h2>${statTable(['담당', '진행 중', '납기 지남'], P.byOwner, '진행 중인 기록이 없습니다.', true)}</div>
@@ -359,6 +368,7 @@ function buildHTML(P, ctx) {
       <div class="toolbar">
         <input id="q" type="search" placeholder="요지, 내용, 대상자, F/up 검색">
         <div class="seg" id="statusSeg"><button data-v="open" class="on">미완료</button><button data-v="all">전체</button>${STATUS_KEYS.map((k) => `<button data-v="${k}">${STATUS[k]}</button>`).join('')}</div>
+        <div class="seg" id="originSeg"><button data-v="" class="on">전체 구분</button><button data-v="in">${ORIGIN.in}</button><button data-v="out">${ORIGIN.out}</button></div>
         <span class="count" id="count"></span>
       </div>
       ${cats.length ? `<div class="toolbar" style="margin-top:-4px"><div class="chips" id="catChips"><button class="chip on" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>` : '<span id="catChips"></span>'}
@@ -449,6 +459,7 @@ async function buildXLSX(P, ctx) {
   };
   const base = [
     { header: 'No', width: 5, align: 'center', value: (r, i) => i + 1 },
+    { header: '구분', width: 10, align: 'center', value: (r) => ORIGIN[og(r)], style: (c, r) => { if (og(r) === 'out') bold(c, C.accent); } },
     { header: '소통일', width: 11.5, align: 'center', value: (r) => r.date || '' },
     { header: '대상자', width: 11, align: 'center', value: (r) => r.channel || '' },
     { header: '카테고리', width: 11, align: 'center', value: (r) => r.category || '' },
@@ -504,6 +515,7 @@ async function buildXLSX(P, ctx) {
     ['해결', `${P.done.length}건`], ['평균 처리 기간', P.avgLead === null ? '-' : `${P.avgLead}일`], ['납기 준수율', P.onTimeRate === null ? '-' : `${P.onTimeRate}%`],
   ], redIfPositive((vals) => vals[0].includes('납기 지남')));
   left = block(2, left, '상태별 (보관 제외)', ['상태', '건수'], P.byStatus.map((x) => [x.label, x.n]));
+  left = block(2, left, '구분별', ['구분', '전체', '미해결'], P.byOrigin.map((x) => [x.label, x.n, x.extra]));
   left = block(2, left, '월별 추이 (최근 6개월)', ['월', '접수', '완료'], P.byMonth.map((x) => [x.label, x.n, x.extra]));
   let right = block(6, 4, 'F/up 담당별 (미해결)', ['담당', '미해결', '납기 지남'], P.byOwner.map((x) => [x.label, x.n, x.extra]), redIfPositive((vals, i) => i === 2));
   right = block(6, right, '대상자별', ['대상자', '전체', '미해결'], P.byChannel.map((x) => [x.label, x.n, x.extra]));

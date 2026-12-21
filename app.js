@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.6';
+const APP_VERSION = '2026.12.21.7';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -9,6 +9,10 @@ const STATUS = {
   done: { label: '완료' },
 };
 const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
+// 구분: 받은 요청(in)과 우리 안건(out). 값이 없는 기존 기록은 받은 요청으로 봅니다.
+const ORIGIN = { in: '받은 요청', out: '우리 안건' };
+const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
+const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">우리 안건</span>' : '');
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
 const SOON_DAYS = 7;
@@ -218,7 +222,7 @@ function seedDemo() {
     records: [
       base({ date: addDays(t, -12), channel: '사무국장', title: '하계휴양소 추가 확보 요청', content: '성수기 휴양소 배정 경쟁률이 높아 추가 확보를 요청함.\n- 동해권 1개소 추가 희망', category: '복리후생', priority: 'high', status: 'progress', dueDate: addDays(t, -3), owner: '담당자 A', followups: [fu(addDays(t, -9), '후보지 3곳 견적 요청함'), fu(addDays(t, -5), '견적 2곳 회신, 1곳 대기 중', 'member1@example.com', '담당자 A')] }),
       base({ date: addDays(t, -6), channel: '지부장', title: '교대조 휴게실 냉방 개선', content: '야간조 휴게실 냉방 불량 민원 전달받음.', category: '근무제도', status: 'received', dueDate: addDays(t, 2), owner: '담당자 B' }),
-      base({ date: addDays(t, -4), channel: '위원장', title: '분기 정기 협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건 사전 공유 요청.', category: '정기 협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
+      base({ origin: 'out', date: addDays(t, -4), channel: '위원장', title: '분기 정기 협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건을 사전에 설명하고 의견을 들어야 함.', category: '정기 협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
       base({ date: addDays(t, -20), channel: '사무장', title: '경조금 지급 기준 문의', content: '형제자매 경조금 지급 범위 문의.', category: '복리후생', status: 'done', dueDate: addDays(t, -15), owner: '담당자 A', completedAt: addDays(t, -16), followups: [fu(addDays(t, -16), '규정 발췌본 전달, 종결')] }),
       base({ date: addDays(t, -2), channel: '상근부장', title: '학자금 신청 일정 안내 요청', category: '복리후생', priority: 'low', status: 'received', dueDate: addDays(t, 14), owner: '담당자 B' }),
       base({ date: addDays(t, -30), channel: '현장 대의원', title: '작업복 교체 주기 단축 건의', category: '기타', status: 'hold', dueDate: addDays(t, -10), owner: '담당자 A', followups: [fu(addDays(t, -25), '예산 검토 필요하여 보류')] }),
@@ -233,7 +237,7 @@ const S = {
   db: null, user: null, me: null,
   records: [], members: [], settings: { categories: [] },
   loaded: false, sync: 'connecting',
-  filters: { q: '', status: 'open', cat: '', sort: 'due', archived: false, quick: '' },
+  filters: { q: '', status: 'open', cat: '', origin: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
   draft: { id: '', text: '', date: '' }, histOpen: '',
 };
@@ -400,7 +404,7 @@ function itemHTML(r, opts = {}) {
   const sel = opts.selected === r.id;
   return `<button class="item${sel ? ' sel' : ''}${r.archived ? ' archived' : ''}" data-go="#/records/${r.id}">
     <div class="i-main">
-      <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}<span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>
+      <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}<span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${originTag(r)}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>
       <div class="item-title">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}</div>
     </div>
     <div class="i-owner">${r.owner ? esc(r.owner) : '<span class="none">미정</span>'}</div>
@@ -412,7 +416,7 @@ function rowHTML(r, selId) {
   const due = dueInfo(r); const lf = lastFu(r); const sel = selId === r.id;
   return `<tr class="${sel ? 'sel' : ''}${r.archived ? ' archived' : ''}" data-go="${sel ? '#/records' : `#/records/${r.id}`}">
     <td class="d">${shortDate(r.date)}</td><td class="nw">${esc(r.channel)}</td><td class="nw">${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</td>
-    <td class="t">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}${r.content ? `<div class="snip">${esc(oneLine(r.content, 140))}</div>` : ''}</td>
+    <td class="t">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${originTag(r) ? originTag(r) + ' ' : ''}${esc(r.title)}${r.content ? `<div class="snip">${esc(oneLine(r.content, 140))}</div>` : ''}</td>
     <td class="nw"><span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span></td>
     <td class="nw">${r.dueDate ? `${shortDate(r.dueDate)} ${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-faint)">-</span>'}</td>
     <td class="nw">${esc(r.owner)}</td><td class="fu">${lf ? `<b class="num">${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</td></tr>${sel ? '<tr class="expand"><td colspan="8"><div id="inlineDetail"></div></td></tr>' : ''}`;
@@ -451,6 +455,8 @@ function renderOverview(view) {
 
   // 상태별
   const byStatus = STATUS_KEYS.map((k) => ({ label: STATUS[k].label, n: active().filter((r) => r.status === k).length, tone: k === 'done' ? 'ok' : '' }));
+  // 구분별: 전체 건수와 진행 중 건수
+  const byOrigin = ['in', 'out'].map((k) => ({ label: ORIGIN[k], n: active().filter((r) => og(r) === k).length, extra: [{ v: open.filter((r) => og(r) === k).length }] }));
   // 대상자별: 전체 건수와 진행 중 건수
   const group = (list, key) => { const m = new Map(); list.forEach((r) => { const k = r[key] || '미입력'; m.set(k, (m.get(k) || 0) + 1); }); return m; };
   const chAll = group(active(), 'channel'); const chOpen = group(open, 'channel');
@@ -487,6 +493,7 @@ function renderOverview(view) {
     ${over.length ? `<section class="sec alert"><div class="sec-head"><h3>납기가 지난 기록</h3><span class="cnt">${over.length}건</span></div>${listBlock(over, '', '')}</section>` : ''}
     <div class="stat-grid">
       <section class="sec"><div class="sec-head"><h3>상태별</h3><span class="cnt">보관 제외</span></div>${statTable(['상태', '건수'], byStatus, '')}</section>
+      <section class="sec"><div class="sec-head"><h3>구분별</h3></div>${statTable(['구분', '전체', '진행 중'], byOrigin, '')}</section>
       <section class="sec"><div class="sec-head"><h3>월별 추이</h3><span class="cnt">최근 6개월</span></div>${statTable(['월', '접수', '완료'], byMonth, '')}</section>
       <section class="sec"><div class="sec-head"><h3>대상자별</h3></div>${statTable(['대상자', '전체', '진행 중'], byChannel, '아직 기록이 없습니다.')}</section>
       <section class="sec"><div class="sec-head"><h3>F/up 담당별</h3><span class="cnt">진행 중인 기록</span></div>${statTable(['담당', '진행 중', '납기 지남'], byOwner, '진행 중인 기록이 없습니다.')}</section>
@@ -541,6 +548,7 @@ function filtered() {
   else if (f.quick === 'donemonth') list = list.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(t.slice(0, 7)));
   if (f.status === 'open') list = list.filter((r) => r.status !== 'done');
   else if (f.status !== 'all') list = list.filter((r) => r.status === f.status);
+  if (f.origin) list = list.filter((r) => og(r) === f.origin);
   if (f.cat) list = list.filter((r) => (f.cat === '__none' ? !r.category : r.category === f.cat));
   if (f.q.trim()) {
     const q = f.q.trim().toLowerCase();
@@ -561,7 +569,7 @@ function renderRecords(view, selId, keepToolbar) {
   let list = filtered();
   // 선택한 기록이 현재 조건에 걸러져 있으면 조건을 풀어서 보이게 합니다.
   if (sel && !list.includes(sel)) {
-    Object.assign(f, { quick: '', status: 'all', cat: '', q: '', archived: !!sel.archived });
+    Object.assign(f, { quick: '', status: 'all', cat: '', origin: '', q: '', archived: !!sel.archived });
     list = filtered(); keepToolbar = false;
   }
   const pc = pcMQ.matches;
@@ -583,6 +591,7 @@ function renderRecords(view, selId, keepToolbar) {
       <div class="toolbar">
         <div class="search">${ICON.search}<input class="input" id="q" type="search" placeholder="요지, 내용, 대상자, F/up 검색" value="${esc(f.q)}"></div>
         <div class="seg" id="statusSeg">${[['open', '미완료'], ['all', '전체'], ...STATUS_KEYS.map((k) => [k, STATUS[k].label])].map(([k, l]) => `<button data-act="status" data-v="${k}" class="${f.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="seg" id="originSeg">${[['', '전체 구분'], ['in', ORIGIN.in], ['out', ORIGIN.out]].map(([k, l]) => `<button data-act="origin" data-v="${k}" class="${f.origin === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${cats.length ? `<div class="chips scroll"><button class="chip sub ${!f.cat ? 'on' : ''}" data-act="cat" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip sub ${f.cat === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}<button class="chip sub ${f.cat === '__none' ? 'on' : ''}" data-act="cat" data-v="__none">미분류</button></div>` : ''}
         <div class="tool-row">
           <select class="input" id="sort"><option value="due">납기 빠른 순</option><option value="date">소통일 최신순</option><option value="updated">최근 수정순</option></select>
@@ -632,6 +641,7 @@ function renderDetail(el, r, wide) {
   const info = `<div class="info-box">
       ${wide ? `<div class="info-row"><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
       <div class="info-row"><span class="k">대상자</span><span class="v">${esc(r.channel) || '<span style="color:var(--text-4)">미입력</span>'}</span></div>` : ''}
+      <div class="info-row"><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
       <div class="info-row"><span class="k">납기일</span><span class="v">${r.dueDate ? `${fullDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-4)">없음</span>'}</span></div>
       <div class="info-row"><span class="k">F/up 담당</span><span class="v">${esc(r.owner) || '<span style="color:var(--text-4)">미정</span>'}</span></div>
       <div class="info-row"><span class="k">중요도</span><span class="v ${r.priority === 'high' ? 'pri-high' : ''}">${PRIORITY[r.priority || 'normal']}</span></div>
@@ -661,7 +671,7 @@ function renderDetail(el, r, wide) {
     <div class="page-top"><button class="back" data-act="back">${ICON.back}뒤로</button></div>
     <div class="detail">
       <div class="d-hero">
-        <div class="chips-line"><span class="st st-${r.status}">${STATUS[r.status]?.label}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}${r.priority === 'high' ? '<span class="tag">중요</span>' : ''}${r.archived ? '<span class="tag">보관됨</span>' : ''}</div>
+        <div class="chips-line"><span class="st st-${r.status}">${STATUS[r.status]?.label}</span>${originTag(r)}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}${r.priority === 'high' ? '<span class="tag">중요</span>' : ''}${r.archived ? '<span class="tag">보관됨</span>' : ''}</div>
         <h3>${esc(r.title)}</h3>
         <div class="meta"><b>${fullDate(r.date)}</b>${r.channel ? ` · 대상자 ${esc(r.channel)}` : ''}</div>
       </div>
@@ -703,6 +713,7 @@ function renderForm(view, rec) {
   view.innerHTML = `
     <form id="recForm" class="form-wrap" autocomplete="off">
       ${demoBar()}
+      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">받은 요청은 상대 쪽에서 요청한 건이고, 우리 안건은 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자</span>
         <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="__etc">기타</button></div>
@@ -747,14 +758,18 @@ async function saveForm(rec) {
     date: v.date, channel: v.channel, title: v.title, content: v.content, category: v.category,
     priority: v.priority || 'normal', status: v.status || 'received', dueDate: v.dueDate, owner: v.owner,
   };
+  const origin = v.origin === 'out' ? 'out' : 'in';
+  // 구분 값은 필요한 경우에만 저장합니다(받은 요청인 새 기록에는 넣지 않음).
+  if (rec ? og(rec) !== origin || rec.origin : origin === 'out') data.origin = origin;
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
     if (rec) {
       if (data.status === 'done' && rec.status !== 'done') data.completedAt = today();
       if (data.status !== 'done') data.completedAt = '';
       const changed = Object.keys(FIELD_LABEL).filter((k) => (rec[k] || '') !== (data[k] || ''));
+      if (og(rec) !== origin) changed.unshift('origin');
       await S.db.updateRecord(rec.id, data);
-      if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => FIELD_LABEL[k]).join(', ')}`).catch(() => {});
+      if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => (k === 'origin' ? '구분' : FIELD_LABEL[k])).join(', ')}`).catch(() => {});
       toast('수정했습니다.');
       location.hash = `#/records/${rec.id}`;
     } else {
@@ -902,6 +917,7 @@ const actions = {
   myTab(el) { S.myTab = el.dataset.v; route(true); },
   clearQuick() { S.filters.quick = ''; route(true); },
   status(el) { S.filters.status = el.dataset.v; document.querySelectorAll('#statusSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
+  origin(el) { S.filters.origin = el.dataset.v; document.querySelectorAll('#originSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   cat(el) { S.filters.cat = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   archived(el) { S.filters.archived = !S.filters.archived; el.classList.toggle('on', S.filters.archived); renderRecords($('#view'), parseRoute().id, true); },
   // 대상자, F/up 담당: 하나를 고르거나 '기타'를 눌러 직접 입력합니다. 같은 것을 다시 누르면 선택이 풀립니다.

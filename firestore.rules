@@ -73,7 +73,7 @@ service cloud.firestore {
     // ── 소통 기록 ────────────────────────────────────────
     function validRecord(d) {
       return d.keys().hasOnly([
-          'date', 'channel', 'title', 'content', 'category', 'priority', 'status',
+          'date', 'channel', 'title', 'content', 'category', 'priority', 'status', 'origin',
           'dueDate', 'owner', 'followups', 'archived', 'completedAt',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && d.keys().hasAll(['date', 'title', 'status', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
@@ -85,6 +85,8 @@ service cloud.firestore {
         && isShortString(d.get('owner', ''), 100)
         && d.get('priority', 'normal') in ['high', 'normal', 'low']
         && d.status in ['received', 'progress', 'done', 'hold']
+        // origin: 구분. in = 받은 요청, out = 우리 안건. 없으면 받은 요청으로 봅니다.
+        && d.get('origin', 'in') in ['in', 'out']
         && isDateOrEmpty(d.get('dueDate', ''))
         && isDateOrEmpty(d.get('completedAt', ''))
         && d.get('archived', false) is bool
