@@ -393,3 +393,12 @@ html, body, .page{ overscroll-behavior-y:contain; }
   body.meeting .main{ zoom:1.18; }
   body.meeting .meet-btn{ background:var(--ink); color:#fff; border-color:var(--ink); }
 }
+
+/* 회의 자료 메일: 받는 사람 선택 */
+.mail-to{ margin-top:14px; border:1px solid var(--line); max-height:190px; overflow:auto; background:#fff; }
+.mail-to-h{ position:sticky; top:0; background:var(--bg); font-size:12px; font-weight:800; color:var(--text-3); padding:6px 10px; border-bottom:1px solid var(--line); }
+.mail-to label{ display:flex; align-items:center; gap:8px; padding:9px 10px; border-bottom:1px solid var(--line-soft); font-size:14px; cursor:pointer; }
+.mail-to label:last-child{ border-bottom:0; }
+.mail-to input{ width:18px; height:18px; accent-color:var(--accent); flex:none; }
+.mail-to b{ font-weight:800; color:var(--ink-2); white-space:nowrap; }
+.mail-to span{ font-size:12px; color:var(--text-4); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
