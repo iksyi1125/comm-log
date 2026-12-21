@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.10';
+const APP_VERSION = '2026.12.21.11';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -15,17 +15,20 @@ const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">노경 필요<
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
 const SOON_DAYS = 7;
-// 대상자: 사업장별 직책. 기록의 channel 항목에 "파주 위원장, 구미 지부장"처럼 쉼표로 이어서 저장합니다.
+// 대상자: 사업장별 직책. 기록의 channel 항목에 "위원장, 구미 사무장"처럼 쉼표로 이어서 저장합니다.
+// 한 사람뿐인 직책(위원장, 사무국장, 지부장)은 사업장 이름을 붙이지 않고, 두 사업장에 모두 있는 직책은 사업장 이름을 붙여 구분합니다.
 const TARGET_GROUPS = [
   { site: '파주', roles: ['위원장', '사무국장', '사무장', '기획부장', '총무부장', '조직부장', '여성부장'] },
   { site: '구미', roles: ['지부장', '사무장', '기획부장', '총무부장', '여성부장'] },
 ];
-const TARGET_ALL = TARGET_GROUPS.flatMap((g) => g.roles.map((x) => `${g.site} ${x}`));
-// 대상자를 한 명만 고르던 이전 기록의 값을 새 이름으로 읽습니다(사업장이 분명한 직책만).
-const LEGACY_TARGET = { 위원장: '파주 위원장', 사무국장: '파주 사무국장', 지부장: '구미 지부장' };
+const TARGET_SOLO = ['위원장', '사무국장', '지부장'];
+const targetName = (site, role) => (TARGET_SOLO.includes(role) ? role : `${site} ${role}`);
+const TARGET_ALL = TARGET_GROUPS.flatMap((g) => g.roles.map((x) => targetName(g.site, x)));
+// 사업장 이름을 붙여 저장했던 기록의 값을 지금의 이름으로 읽습니다.
+const LEGACY_TARGET = { '파주 위원장': '위원장', '파주 사무국장': '사무국장', '구미 지부장': '지부장' };
 const targetsOf = (r) => splitNames(r.channel).map((x) => LEGACY_TARGET[x] || x);
 // 저장소에서 읽은 기록을 화면에서 쓰는 형태로 맞춥니다. 이전의 '접수' 상태는 '진행 중'으로 봅니다.
-const normRec = (r) => { const targets = targetsOf(r); return { followups: [], ...r, status: r.status === 'received' ? 'progress' : r.status, targets, channel: targets.join(', ') }; };
+const normRec = (r) => { const targets = targetsOf(r); return { ...r, followups: (r.followups || []).map((f) => (LEGACY_TARGET[f.target] ? { ...f, target: LEGACY_TARGET[f.target] } : f)), status: r.status === 'received' ? 'progress' : r.status, targets, channel: targets.join(', ') }; };
 const coveredSet = (r) => new Set((r.followups || []).map((f) => f.target).filter(Boolean));
 const allCovered = (r, fus) => { const c = new Set((fus || r.followups || []).map((f) => f.target).filter(Boolean)); return (r.targets || []).length > 0 && r.targets.every((t) => c.has(t)); };
 const targetShort = (r) => (r.targets.length > 1 ? `${r.targets[0]} 외 ${r.targets.length - 1}` : (r.targets[0] || ''));
@@ -754,7 +757,7 @@ function renderForm(view, rec) {
       <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자 <small>여러 명 선택 가능</small></span>
-        ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = `${g.site} ${x}`; return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
+        ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = targetName(g.site, x); return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
         <div class="tg-group"><span class="site">기타</span><input class="input" id="f-target-etc" value="${esc(etcTargets.join(', '))}" placeholder="직접 입력 (여러 명은 쉼표로 구분)" maxlength="150"></div>
       </div>
       <div class="field"><label for="f-title">요지 <span class="req">*</span></label><input class="input" id="f-title" name="title" value="${esc(r.title)}" placeholder="한 줄로 요약해 주세요" maxlength="200" required></div>
