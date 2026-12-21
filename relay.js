@@ -99,7 +99,7 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
   const check = (res) => {
     if (res.status >= 200 && res.status < 300) return res.body;
     const st = res.body && res.body.error && res.body.error.status;
-    throw fail(STATUS_CODE[res.status] || (st ? st.toLowerCase().replace(/_/g, '-') : 'unavailable'));
+    throw fail(st ? st.toLowerCase().replace(/_/g, '-') : (STATUS_CODE[res.status] || 'unavailable'));
   };
   const commit = async (writes) => check((await call([{ method: 'POST', path: ':commit', body: { writes } }]))[0]);
   const now = { setToServerValue: 'REQUEST_TIME' };
@@ -199,6 +199,52 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
         currentDocument: { exists: true },
       }]);
       local('records', (l) => l.map((r) => (r.id === id ? { ...r, ...patch, updatedBy: me, updatedAt: iso() } : r)));
+    },
+    /**
+     * 저장 직전에 저장소의 최신 기록을 다시 읽어서 fn(최신 기록)이 돌려준 항목만 고칩니다.
+     * 읽은 뒤에 다른 사람이 같은 기록을 고쳤으면 저장이 거부되므로, 다시 읽어서 재시도합니다.
+     */
+    async mergeRecord(id, fn) {
+      const me = meEmail();
+      for (let i = 0; ; i++) {
+        const d = check((await call([{ method: 'GET', path: '/records/' + encodeURIComponent(id) }]))[0]);
+        const patch = fn({ id, ...decFields(d.fields) });
+        if (!patch) return null;
+        try {
+          await commit([{
+            update: { name: nameOf('records', id), fields: encFields({ ...patch, updatedBy: me }) },
+            updateMask: { fieldPaths: [...Object.keys(patch), 'updatedBy'] },
+            updateTransforms: [{ fieldPath: 'updatedAt', ...now }],
+            currentDocument: { updateTime: d.updateTime },
+          }]);
+        } catch (e) {
+          if (['failed-precondition', 'aborted'].includes(e.code) && i < 4) continue;
+          throw e;
+        }
+        local('records', (l) => l.map((r) => (r.id === id ? { ...r, ...decFields(d.fields), ...patch, updatedBy: me, updatedAt: iso() } : r)));
+        return patch;
+      }
+    },
+    async mergeSettings(fn) {
+      for (let i = 0; ; i++) {
+        const res = (await call([{ method: 'GET', path: '/config/settings' }]))[0];
+        const d = res.status === 404 ? null : check(res);
+        const cur = d ? decFields(d.fields) : {};
+        const data = fn({ categories: cur.categories || [] });
+        if (!data) return null;
+        try {
+          await commit([{
+            update: { name: nameOf('config', 'settings'), fields: encFields({ ...data, updatedBy: meEmail() }) },
+            updateTransforms: [{ fieldPath: 'updatedAt', ...now }],
+            currentDocument: d ? { updateTime: d.updateTime } : { exists: false },
+          }]);
+        } catch (e) {
+          if (['failed-precondition', 'aborted', 'already-exists'].includes(e.code) && i < 4) continue;
+          throw e;
+        }
+        local('settings', () => ({ ...data }));
+        return data;
+      }
     },
     async deleteRecord(id) {
       await commit([{ delete: nameOf('records', id) }]);

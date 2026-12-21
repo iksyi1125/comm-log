@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.21.15';
+const APP_VERSION = '2026.12.21.16';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -148,6 +148,35 @@ async function createFirebaseDB() {
       return ref.id;
     },
     updateRecord(id, patch) { return fb.updateDoc(fb.doc(db, 'records', id), { ...patch, ...meta() }); },
+    // 저장 직전에 저장소의 최신 기록을 다시 읽어서 fn(최신 기록)이 돌려준 항목만 고칩니다.
+    // 읽은 뒤에 다른 사람이 같은 기록을 고쳤으면 자동으로 다시 읽어서 재시도합니다(트랜잭션).
+    // 오프라인에서는 저장소를 읽을 수 없으므로 이 기기에 있는 내용을 기준으로 저장해 두었다가 연결되면 보냅니다.
+    async mergeRecord(id, fn) {
+      const ref = fb.doc(db, 'records', id);
+      const offline = () => { const r = S.records.find((x) => x.id === id); const patch = r ? fn(r) : null; if (patch) fb.updateDoc(ref, { ...patch, ...meta() }).catch((e) => console.error(e)); return patch; };
+      if (!navigator.onLine) return offline();
+      try {
+        return await fb.runTransaction(db, async (tx) => {
+          const s = await tx.get(ref);
+          if (!s.exists()) throw Object.assign(new Error('not-found'), { code: 'not-found' });
+          const patch = fn({ id, ...s.data() });
+          if (patch) tx.update(ref, { ...patch, ...meta() });
+          return patch;
+        });
+      } catch (e) {
+        if (e && e.code === 'unavailable') return offline();
+        throw e;
+      }
+    },
+    async mergeSettings(fn) {
+      const ref = fb.doc(db, 'config', 'settings');
+      return fb.runTransaction(db, async (tx) => {
+        const s = await tx.get(ref);
+        const data = fn({ categories: (s.exists() && s.data().categories) || [] });
+        if (data) tx.set(ref, { ...data, ...meta() });
+        return data;
+      });
+    },
     deleteRecord(id) { return fb.deleteDoc(fb.doc(db, 'records', id)); },
     addLog(recordId, action, summary) {
       return fb.addDoc(fb.collection(db, 'logs'), { recordId, action, summary: String(summary).slice(0, 1000), by: S.me.email, byName: (S.me.name || '').slice(0, 40), at: fb.serverTimestamp() });
@@ -169,7 +198,7 @@ async function createFirebaseDB() {
   const forceRelay = params.has('relay');
   const relay = MAIL_ENDPOINT ? createRelayDB({ endpoint: MAIL_ENDPOINT, projectId: cfg.projectId, getToken: () => api.getIdToken(), getMe: () => S.me }) : null;
   const direct = {};
-  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
+  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'mergeRecord', 'mergeSettings', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
     direct[k] = api[k];
     api[k] = (...a) => (api.mode === 'relay' ? relay[k](...a) : direct[k](...a));
   }
@@ -261,6 +290,8 @@ function createDemoDB() {
       if (r) Object.assign(r, patch, { updatedBy: S.me.email, updatedAt: now() });
       save();
     },
+    async mergeRecord(id, fn) { const r = data.records.find((x) => x.id === id); const patch = r ? fn({ ...r }) : null; if (patch) await this.updateRecord(id, patch); return patch; },
+    async mergeSettings(fn) { const s = fn({ categories: data.settings.categories || [] }); if (s) await this.saveSettings(s); return s; },
     async deleteRecord(id) { data.records = data.records.filter((x) => x.id !== id); save(); },
     async addLog(recordId, action, summary) {
       data.logs.push({ recordId, action, summary, by: S.me.email, byName: S.me.name, at: now() }); save();
@@ -869,13 +900,15 @@ async function saveForm(rec) {
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
     if (rec) {
-      if (data.status === 'done' && rec.status !== 'done') data.completedAt = today();
-      if (data.status !== 'done') data.completedAt = '';
       const changed = Object.keys(FIELD_LABEL).filter((k) => (rec[k] || '') !== (data[k] || ''));
       if (og(rec) !== origin) changed.unshift('origin');
-      await S.db.updateRecord(rec.id, data);
+      // 이 화면에서 바꾼 항목만 저장합니다. 그동안 다른 사람이 고친 다른 항목은 그대로 둡니다.
+      const patch = {};
+      for (const k of changed) patch[k] = data[k];
+      if (changed.includes('status')) patch.completedAt = data.status === 'done' ? today() : '';
+      if (changed.length) await S.db.updateRecord(rec.id, patch);
       if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => (k === 'origin' ? '구분' : FIELD_LABEL[k])).join(', ')}`).catch(() => {});
-      toast('수정했습니다.');
+      toast(changed.length ? '수정했습니다.' : '바뀐 내용이 없습니다.');
       location.hash = `#/records/${rec.id}`;
     } else {
       const followups = v.firstFu ? [{ id: uid(), date: v.date, text: v.firstFu, by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() }] : [];
@@ -1000,7 +1033,7 @@ function renderSettings(view) {
     const cats = S.settings.categories || [];
     if (!name) return;
     if (cats.includes(name)) { toast('이미 있는 카테고리입니다.', true); return; }
-    try { await S.db.saveSettings({ categories: [...cats, name] }); const f2 = $('#catForm'); if (f2) f2.reset(); } catch (err) { toast(saveErrorText(err), true); }
+    try { await S.db.mergeSettings((s) => (s.categories.includes(name) ? null : { categories: [...s.categories, name] })); const f2 = $('#catForm'); if (f2) f2.reset(); } catch (err) { toast(saveErrorText(err), true); }
   });
 }
 
@@ -1077,15 +1110,21 @@ const actions = {
     if (!people.length) { toast('소통한 인원을 선택하거나 적어 주세요.', true); return; }
     if (!text) { toast('소통 내용을 적어 주세요.', true); return; }
     const entry = { id: uid(), date, targets, target, people, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
-    const followups = [...(r.followups || []), entry];
-    const patch = { followups };
-    // 대상자 전원과 소통을 마치면 완료로 바꿉니다.
-    const finish = r.status !== 'done' && allCovered(r, followups);
-    if (finish) Object.assign(patch, { status: 'done', completedAt: today() });
+    let finish = false;
+    // 저장소의 최신 F/up 목록 뒤에 덧붙입니다(다른 사람이 방금 추가한 F/up을 덮어쓰지 않음).
+    const merge = (raw) => {
+      const cur = normRec(raw);
+      const followups = [...cur.followups.filter((x) => x.id !== entry.id), entry];
+      const patch = { followups };
+      // 대상자 전원과 소통을 마치면 완료로 바꿉니다.
+      finish = cur.status !== 'done' && allCovered(cur, followups);
+      if (finish) Object.assign(patch, { status: 'done', completedAt: today() });
+      return patch;
+    };
     el.disabled = true;
     try {
       S.draft = { ...newDraft(r), note: d.note };
-      await S.db.updateRecord(r.id, patch);
+      await S.db.mergeRecord(r.id, merge);
       S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}${target ? `, ${target}` : ''}): ${text.slice(0, 80)}`).catch(() => {});
       if (finish) S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status]?.label || ''} → 완료 (대상자 전원 소통)`).catch(() => {});
       toast(finish ? '대상자 전원과 소통하여 완료로 바꿨습니다.' : 'F/up을 추가했습니다.');
@@ -1110,7 +1149,7 @@ const actions = {
     const f = (r.followups || []).find((x) => x.id === el.dataset.fu);
     if (!f || !confirm('이 F/up 내역을 삭제할까요?')) return;
     try {
-      await S.db.updateRecord(r.id, { followups: r.followups.filter((x) => x.id !== f.id) });
+      await S.db.mergeRecord(r.id, (raw) => ({ followups: normRec(raw).followups.filter((x) => x.id !== f.id) }));
       S.db.addLog(r.id, 'followup_delete', `F/up 삭제(${shortDate(f.date)}): ${f.text.slice(0, 80)}`).catch(() => {});
     } catch (e) { toast(saveErrorText(e), true); }
   },
@@ -1141,8 +1180,8 @@ const actions = {
     try { await S.db.deleteMember(email); toast('명단에서 삭제했습니다.'); } catch (e) { toast(saveErrorText(e), true); }
   },
   async delCat(el) {
-    const cats = (S.settings.categories || []).slice(); cats.splice(Number(el.dataset.i), 1);
-    try { await S.db.saveSettings({ categories: cats }); } catch (e) { toast(saveErrorText(e), true); }
+    const name = (S.settings.categories || [])[Number(el.dataset.i)]; if (name === undefined) return;
+    try { await S.db.mergeSettings((s) => ({ categories: s.categories.filter((c) => c !== name) })); } catch (e) { toast(saveErrorText(e), true); }
   },
   async notif() {
     const p = await Notification.requestPermission();
@@ -1448,8 +1487,11 @@ function startData() {
   S.db.subRecords((recs, meta) => {
     S.records = recs.map(normRec);
     S.sync = meta.pending ? 'pending' : meta.fromCache ? (navigator.onLine ? 'connecting' : 'offline') : 'ok';
+    const first = !S.loaded;
     S.loaded = true;
-    route(true);
+    // 입력 또는 수정 화면을 열어 둔 동안에는 다시 그리지 않습니다(작성 중인 내용 보존).
+    const r0 = parseRoute();
+    if (first || (r0.name !== 'new' && r0.name !== 'edit')) route(true); else updateChrome();
     checkAlerts();
   }, onErr);
   S.db.subMembers((ms) => {
