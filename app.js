@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.21.2';
+const APP_VERSION = '2026.12.21.3';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },

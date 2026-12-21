@@ -156,7 +156,6 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
 .hide{display:none}
 #open,#done{display:block;scroll-margin-top:70px}h2[id]{scroll-margin-top:70px}
 @media (max-width:900px){
-  .wrap{padding:0 14px 40px}.top{padding:12px 14px 8px}
   .s-grid,.kpis{grid-template-columns:repeat(2,1fr)}.kpi:nth-child(2n){border-right:0}.kpi:nth-child(-n+2){border-bottom:1px solid var(--line)}
   .stat-grid,.body{grid-template-columns:1fr}
   .head{display:none}
@@ -165,25 +164,101 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
   .rec summary .t{order:9;flex:1 1 100%}.rec summary .fu{display:none}
 }
 @media print{
-  .top{position:static}.tools{display:none}
   body{background:#fff;font-size:12px}
   .rec{break-inside:avoid}
   .summary,.s-cell,.head,table.stat thead th,.bar i,.st,.due,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+.shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;background:#fff;border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column}
+.brand{padding:4px 6px 18px}
+.brand b{display:block;font-size:15px;font-weight:800;line-height:1.25}
+.brand span{font-size:11px;color:var(--text4)}
+.side-nav{display:flex;flex-direction:column;gap:2px}
+.side-nav button{display:flex;align-items:center;gap:10px;border:0;background:none;border-radius:3px;padding:10px 12px;font:inherit;font-size:14px;font-weight:600;color:var(--text2);text-align:left;cursor:pointer}
+.side-nav button:hover{background:var(--tint2)}
+.side-nav button.on{background:var(--ink);color:#fff;font-weight:700}
+.side-nav .badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--danger);color:#fff;font-size:11px;font-weight:800;line-height:20px;text-align:center}
+.side-nav .cnt{margin-left:auto;font-size:12px;font-weight:700;opacity:.6}
+.side-foot{margin-top:auto;font-size:11px;color:var(--text4);padding:0 6px;line-height:1.6}
+.side-foot b{display:block;color:var(--text);font-size:12.5px}
+.main{min-width:0}
+.topbar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;gap:10px;padding:16px 28px 12px;border-bottom:1px solid var(--line)}
+.topbar h1{font-size:22px}
+.topbar button{font:inherit;font-size:13px;font-weight:700;border:1px solid var(--line);background:#fff;color:var(--text2);padding:7px 11px;border-radius:3px;cursor:pointer}
+.view{padding:6px 28px 50px}
+.js .view[hidden]{display:none}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.toolbar input{font:inherit;font-size:14px;border:1px solid var(--line);background:#fff;padding:9px 12px;border-radius:3px;width:320px;outline:none}
+.toolbar input:focus{border-color:var(--accent)}
+.seg{display:inline-flex;background:var(--tint);border-radius:3px;padding:3px;gap:2px}
+.seg button,.chip{font:inherit;font-size:13px;font-weight:700;border:0;background:none;border-radius:3px;padding:7px 13px;color:var(--text2);cursor:pointer;white-space:nowrap}
+.seg button.on{background:var(--ink);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:#fff;font-weight:600}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.toolbar .count{margin-left:auto;font-size:12px;font-weight:700;color:var(--text4)}
+.none-msg{display:none}
+.list.is-empty .none-msg{display:block}
+.print-title{display:none}
+@media (max-width:900px){
+  .shell{display:block}.side{position:static;height:auto;flex-direction:row;align-items:center;gap:10px;padding:10px 14px;border-right:0;border-bottom:1px solid var(--line)}
+  .brand{padding:0}.brand span,.side-foot{display:none}.side-nav{flex-direction:row;margin-left:auto}
+  .topbar{padding:12px 14px 8px}.view{padding:6px 14px 40px}.toolbar input{width:100%}
+}
+@media print{
+  .side,.toolbar,.topbar button{display:none}.shell{display:block}.topbar{position:static}
+  .js .view[hidden]{display:block}.print-title{display:block;font-size:16px;font-weight:800;margin:22px 0 4px}
+  .rec.hide{display:block}
 }`;
 
 const HTML_JS = `
 (function(){
-  var recs=[].slice.call(document.querySelectorAll('details.rec'));
-  var q=document.getElementById('q');
-  function setAll(open){recs.forEach(function(d){d.open=open;});}
-  document.getElementById('openAll').onclick=function(){setAll(true);};
-  document.getElementById('closeAll').onclick=function(){setAll(false);};
-  document.getElementById('print').onclick=function(){window.print();};
-  q.oninput=function(){
-    var v=q.value.trim().toLowerCase();
-    recs.forEach(function(d){d.classList.toggle('hide',!!v&&d.textContent.toLowerCase().indexOf(v)<0);});
-  };
-  window.addEventListener('beforeprint',function(){setAll(true);});
+  document.documentElement.className='js';
+  var $=function(q,el){return (el||document).querySelector(q);};
+  var $$=function(q,el){return [].slice.call((el||document).querySelectorAll(q));};
+  var titles={overview:'개요',records:'소통 기록'};
+  function show(name){
+    if(!titles[name]) name='overview';
+    $$('.view').forEach(function(v){v.hidden=v.id!=='view-'+name;});
+    $$('.side-nav button').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-view')===name);});
+    $('#viewTitle').textContent=titles[name];
+    $('#recTools').style.display=name==='records'?'':'none';
+    window.scrollTo(0,0);
+  }
+  $$('.side-nav button').forEach(function(b){b.onclick=function(){location.hash=b.getAttribute('data-view');};});
+  window.addEventListener('hashchange',function(){show(location.hash.slice(1));});
+  var recs=$$('#view-records details.rec');
+  var state={status:'open',cat:'',q:''};
+  function apply(){
+    var n=0;
+    recs.forEach(function(d){
+      var st=d.getAttribute('data-status');
+      var ok=(state.status==='all'||(state.status==='open'?st!=='done':st===state.status))
+        &&(!state.cat||d.getAttribute('data-cat')===state.cat)
+        &&(!state.q||d.textContent.toLowerCase().indexOf(state.q)>=0);
+      d.classList.toggle('hide',!ok); if(ok) n++;
+    });
+    $('#count').textContent=n+'건';
+    $('#recList').classList.toggle('is-empty',n===0);
+  }
+  $$('#statusSeg button').forEach(function(b){b.onclick=function(){state.status=b.getAttribute('data-v');$$('#statusSeg button').forEach(function(x){x.classList.toggle('on',x===b);});apply();};});
+  $$('#catChips .chip').forEach(function(b){b.onclick=function(){state.cat=b.getAttribute('data-v');$$('#catChips .chip').forEach(function(x){x.classList.toggle('on',x===b);});apply();};});
+  $('#q').oninput=function(){state.q=this.value.trim().toLowerCase();apply();};
+  // 개요의 줄을 누르면 기록 탭에서 같은 기록을 펼쳐서 보여 줍니다.
+  $$('#view-overview [data-open]').forEach(function(a){a.onclick=function(){
+    var id=a.getAttribute('data-open');
+    state.status='all';state.cat='';state.q='';$('#q').value='';
+    $$('#statusSeg button').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-v')==='all');});
+    $$('#catChips .chip').forEach(function(x){x.classList.toggle('on',!x.getAttribute('data-v'));});
+    apply(); location.hash='records'; show('records');
+    var d=document.getElementById('rec-'+id); if(d){d.open=true;d.scrollIntoView({block:'center'});}
+  };});
+  function setAll(open){recs.forEach(function(d){if(!d.classList.contains('hide'))d.open=open;});}
+  $('#openAll').onclick=function(){setAll(true);};
+  $('#closeAll').onclick=function(){setAll(false);};
+  $('#print').onclick=function(){window.print();};
+  window.addEventListener('beforeprint',function(){recs.forEach(function(d){d.open=true;});});
+  apply(); show(location.hash.slice(1)||'overview');
 })();`;
 
 function statTable(head, rows, emptyText, extraCls) {
@@ -198,7 +273,7 @@ function recHTML(r, P, nameOf) {
   const dueCell = r.dueDate
     ? `${shortDate(r.dueDate)} ${r.status === 'done' ? (r.completedAt ? `<span class="due ${r.completedAt <= r.dueDate ? 'ok' : 'over'}">${r.completedAt <= r.dueDate ? '준수' : `${daysBetween(r.dueDate, r.completedAt)}일 초과`}</span>` : '') : (due ? `<span class="due ${due.cls}">${due.text}</span>` : '')}`
     : '<span style="color:#c3bcae">-</span>';
-  return `<details class="rec"><summary class="cols">
+  return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-cat="${esc(r.category || '')}"><summary class="cols">
     <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
     <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
     <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${dueCell}</span><span>${esc(r.owner)}</span>
@@ -219,51 +294,80 @@ function recHTML(r, P, nameOf) {
     </div></details>`;
 }
 
-function listHTML(list, P, nameOf, emptyText, cls = '') {
-  return `<div class="list ${cls}"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
-    ${list.length ? list.map((r) => recHTML(r, P, nameOf)).join('') : `<div class="empty">${emptyText}</div>`}</div>`;
+// 개요의 "납기가 지난 기록" 표: 줄을 누르면 기록 탭에서 해당 기록이 펼쳐집니다.
+function overRowsHTML(list, P) {
+  return `<div class="list alert"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
+    ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
+      return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
+        <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
+        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+        <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${shortDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span><span>${esc(r.owner)}</span>
+        <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary></div>`; }).join('')}</div>`;
 }
 
 function buildHTML(P, ctx) {
   const now = ctx.now; const nameOf = ctx.nameOf;
   const stampText = `${now.getFullYear()}년 ${now.getMonth() + 1}월 ${now.getDate()}일 ${pad(now.getHours())}:${pad(now.getMinutes())} 기준`;
-  const restOpen = P.open.filter((r) => !P.over.includes(r));
-  const doneRate = (P.total - P.shelved.length) ? Math.round((P.done.filter((r) => !r.archived).length / Math.max(1, P.total - P.shelved.length - P.done.filter((r) => r.archived).length)) * 100) : 0;
+  const liveDone = P.done.filter((r) => !r.archived);
+  const liveTotal = P.open.length + liveDone.length;
+  const doneRate = liveTotal ? Math.round((liveDone.length / liveTotal) * 100) : 0;
+  const all = [...P.open, ...P.done, ...P.shelved];
+  const cats = [...new Set(all.map((r) => r.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   return `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
 <title>소통기록 회의 자료 (${ymd(now)})</title><style>${HTML_CSS}</style></head>
 <body>
-<header class="top"><div class="top-in">
-  <h1>소통기록 회의 자료</h1><span class="meta">${stampText} · 작성 ${esc(ctx.author)} · 읽기 전용 사본</span><span class="sp"></span>
-  <div class="tools"><a class="nav" href="#open">미해결 ${P.open.length}</a><a class="nav" href="#done">해결 ${P.done.length}</a>
-    <input id="q" type="search" placeholder="요지, 내용, 담당, F/up 검색"><button id="openAll">모두 펼치기</button><button id="closeAll">모두 접기</button><button id="print">인쇄</button></div>
-</div></header>
-<div class="wrap">
-  <div class="summary"><div class="s-head"><b>현황</b><span>${stampText}</span></div><div class="s-grid">
-    <div class="s-cell"><span class="v">${P.open.length}</span><span class="k">미해결</span></div>
-    <div class="s-cell ${P.over.length ? 'alert' : ''}"><span class="v">${P.over.length}</span><span class="k">납기 지남</span></div>
-    <div class="s-cell ${P.soon.length ? 'warn' : ''}"><span class="v">${P.soon.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></div>
-    <div class="s-cell"><span class="v">${P.done.length}</span><span class="k">해결</span></div>
-  </div></div>
-  <div class="kpis">
-    <div class="kpi"><span class="k">전체 기록</span><span class="v">${P.total}<small>건</small></span></div>
-    <div class="kpi"><span class="k">완료율</span><span class="v">${doneRate}<small>%</small></span></div>
-    <div class="kpi"><span class="k">평균 처리 기간</span><span class="v">${P.avgLead === null ? '-' : P.avgLead}<small>${P.avgLead === null ? '' : '일'}</small></span></div>
-    <div class="kpi"><span class="k">납기 준수율</span><span class="v">${P.onTimeRate === null ? '-' : P.onTimeRate}<small>${P.onTimeRate === null ? '' : '%'}</small></span></div>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><b>소통기록</b><span>회의 자료 · 읽기 전용</span></div>
+    <nav class="side-nav">
+      <button data-view="overview" class="on">개요${P.over.length ? `<span class="badge">${P.over.length}</span>` : ''}</button>
+      <button data-view="records">기록<span class="cnt">${all.length}</span></button>
+    </nav>
+    <div class="side-foot"><b>${esc(ctx.author)}</b>${stampText}</div>
+  </aside>
+  <div class="main">
+    <header class="topbar"><h1 id="viewTitle">개요</h1><span class="meta">${stampText} · 읽기 전용 사본</span><span class="sp"></span>
+      <span id="recTools" style="display:none"><button id="openAll">모두 펼치기</button> <button id="closeAll">모두 접기</button></span><button id="print">인쇄</button></header>
+
+    <section class="view" id="view-overview">
+      <div class="summary"><div class="s-head"><b>현황</b><span>${stampText}</span></div><div class="s-grid">
+        <div class="s-cell"><span class="v">${P.open.length}</span><span class="k">진행 중</span></div>
+        <div class="s-cell ${P.over.length ? 'alert' : ''}"><span class="v">${P.over.length}</span><span class="k">납기 지남</span></div>
+        <div class="s-cell ${P.soon.length ? 'warn' : ''}"><span class="v">${P.soon.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></div>
+        <div class="s-cell"><span class="v">${P.done.filter((r) => (r.completedAt || '').startsWith(ymd(now).slice(0, 7))).length}</span><span class="k">이달 완료</span></div>
+      </div></div>
+      <div class="kpis">
+        <div class="kpi"><span class="k">전체 기록</span><span class="v">${liveTotal}<small>건</small></span></div>
+        <div class="kpi"><span class="k">완료율</span><span class="v">${doneRate}<small>%</small></span></div>
+        <div class="kpi"><span class="k">평균 처리 기간</span><span class="v">${P.avgLead === null ? '-' : P.avgLead}<small>${P.avgLead === null ? '' : '일'}</small></span></div>
+        <div class="kpi"><span class="k">납기 준수율</span><span class="v">${P.onTimeRate === null ? '-' : P.onTimeRate}<small>${P.onTimeRate === null ? '' : '%'}</small></span></div>
+      </div>
+      ${P.over.length ? `<h2 class="alert">납기가 지난 기록 <small>${P.over.length}건</small></h2>${overRowsHTML(P.over, P)}` : ''}
+      <div class="stat-grid">
+        <div><h2>상태별 <small>보관 제외</small></h2>${statTable(['상태', '건수'], P.byStatus, '')}</div>
+        <div><h2>월별 추이 <small>최근 6개월</small></h2>${statTable(['월', '접수', '완료'], P.byMonth, '')}</div>
+        <div><h2>대상자별</h2>${statTable(['대상자', '전체', '진행 중'], P.byChannel, '아직 기록이 없습니다.')}</div>
+        <div><h2>F/up 담당별 <small>진행 중인 기록</small></h2>${statTable(['담당', '진행 중', '납기 지남'], P.byOwner, '진행 중인 기록이 없습니다.', true)}</div>
+        ${P.hasCat ? `<div><h2>카테고리별</h2>${statTable(['카테고리', '전체', '진행 중'], P.byCat, '')}</div>` : ''}
+      </div>
+      <div class="foot">평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
+    </section>
+
+    <section class="view" id="view-records" hidden>
+      <div class="print-title">소통 기록</div>
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="요지, 내용, 대상자, F/up 검색">
+        <div class="seg" id="statusSeg"><button data-v="open" class="on">미완료</button><button data-v="all">전체</button>${STATUS_KEYS.map((k) => `<button data-v="${k}">${STATUS[k]}</button>`).join('')}</div>
+        <span class="count" id="count"></span>
+      </div>
+      ${cats.length ? `<div class="toolbar" style="margin-top:-4px"><div class="chips" id="catChips"><button class="chip on" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>` : '<span id="catChips"></span>'}
+      <div class="list" id="recList"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
+        ${all.map((r) => recHTML(r, P, nameOf)).join('')}
+        <div class="empty none-msg">조건에 맞는 기록이 없습니다.</div></div>
+      <div class="foot">이 파일은 ${stampText}으로 만든 읽기 전용 사본이며, 이후에 바뀐 내용은 반영되지 않습니다. 줄을 누르면 그 아래로 상세 내용과 F/up 내역이 펼쳐집니다.</div>
+    </section>
   </div>
-  <div class="stat-grid">
-    <div><h2>F/up 담당별 <small>미해결 기록</small></h2>${statTable(['담당', '미해결', '납기 지남'], P.byOwner, '미해결 기록이 없습니다.', true)}</div>
-    <div><h2>상태별 <small>보관 제외</small></h2>${statTable(['상태', '건수'], P.byStatus, '')}</div>
-    <div><h2>대상자별</h2>${statTable(['대상자', '전체', '미해결'], P.byChannel, '기록이 없습니다.')}</div>
-    <div><h2>월별 추이 <small>최근 6개월</small></h2>${statTable(['월', '접수', '완료'], P.byMonth, '')}</div>
-    ${P.hasCat ? `<div><h2>카테고리별</h2>${statTable(['카테고리', '전체', '미해결'], P.byCat, '')}</div>` : ''}
-  </div>
-  <span id="open"></span>
-  ${P.over.length ? `<h2 class="alert">납기가 지난 기록 <small>${P.over.length}건</small></h2>${listHTML(P.over, P, nameOf, '', 'alert')}` : ''}
-  <h2>${P.over.length ? '그 밖의 미해결 기록' : '미해결 기록'} <small>${restOpen.length}건 · 납기 빠른 순</small></h2>${listHTML(restOpen, P, nameOf, '미해결 기록이 없습니다.')}
-  <h2 id="done">해결된 기록 <small>${P.done.length}건 · 최근 완료 순</small></h2>${listHTML(P.done, P, nameOf, '해결된 기록이 없습니다.')}
-  ${P.shelved.length ? `<h2>보관한 미해결 기록 <small>${P.shelved.length}건</small></h2>${listHTML(P.shelved, P, nameOf, '')}` : ''}
-  <div class="foot">이 파일은 ${stampText}으로 만든 읽기 전용 사본이며, 이후에 바뀐 내용은 반영되지 않습니다. 줄을 누르면 상세 내용과 F/up 내역이 펼쳐집니다.<br>평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
 </div>
 <script>${HTML_JS}</script>
 </body></html>`;
