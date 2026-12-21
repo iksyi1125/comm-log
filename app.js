@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.1';
+const APP_VERSION = '2026.12.22.2';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -427,7 +427,7 @@ function renderShell() {
         <h2 id="viewTitle">개요</h2>
         <span class="sync-dot" id="syncDot" title="동기화 상태"></span>
         <span class="sync-text" id="syncText" hidden></span>
-        <span class="relay-tag" id="relayTag" title="사내 PC처럼 저장소에 직접 연결할 수 없는 곳에서 접속 중입니다. 다른 사람이 입력한 내용은 1분마다 자동으로 반영됩니다." hidden>사내 PC 접속 중</span>
+        <span class="relay-tag" id="relayTag" title="사내 PC처럼 저장소에 직접 연결할 수 없는 곳에서 접속 중입니다. 다른 사람이 입력한 내용은 1분마다 자동으로 반영되며, 5분 동안 입력이 없으면 자동으로 로그아웃합니다." hidden>사내 PC 접속 중</span>
         <button class="relay-btn" id="relayBtn" data-act="relayRefresh" title="새로 고침: 다른 사람이 입력한 내용을 지금 다시 불러옵니다" aria-label="새로 고침" hidden>${ICON.refresh}</button>
         <span class="sp"></span>
         <button class="my-btn mobile-only" data-go="#/my" data-nav="my" title="나와 관련된 기록">MY</button>
@@ -1513,6 +1513,30 @@ function startData() {
   }, onErr);
 }
 
+// 사내 PC 접속(스크립트 경유) 중에는 화면을 켜 두기만 해도 1분마다 스크립트를 호출하므로,
+// 일정 시간 동안 입력(마우스, 키보드, 터치, 스크롤)이 없으면 자동으로 로그아웃합니다.
+const IDLE_MS = (useEmulator && Number(params.get('idle')) > 0 ? Number(params.get('idle')) : 300) * 1000;
+const IDLE_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove', 'scroll'];
+let idleTimer = null; let lastInput = 0; let idleNote = '';
+const idleBump = () => { lastInput = Date.now(); };
+function stopIdleWatch() {
+  if (!idleTimer) return;
+  clearInterval(idleTimer); idleTimer = null;
+  IDLE_EVENTS.forEach((ev) => window.removeEventListener(ev, idleBump, true));
+}
+function startIdleWatch() {
+  stopIdleWatch();
+  lastInput = Date.now();
+  IDLE_EVENTS.forEach((ev) => window.addEventListener(ev, idleBump, { passive: true, capture: true }));
+  idleTimer = setInterval(() => {
+    if (!S.relay || !S.me) { stopIdleWatch(); return; }
+    if (Date.now() - lastInput < IDLE_MS) return;
+    stopIdleWatch();
+    idleNote = `${Math.round(IDLE_MS / 60000) || 1}분 동안 입력이 없어서 자동으로 로그아웃했습니다. 계속 사용하려면 다시 로그인해 주세요.`;
+    S.db.signOut().catch((e) => console.error(e));
+  }, Math.min(15000, IDLE_MS / 4));
+}
+
 // 로그인한 계정이 명단에 있는지 확인합니다.
 // "명단에 없음"과 "저장소에 연결하지 못함"은 원인이 다르므로 서로 다른 화면으로 안내합니다.
 async function checkAccess() {
@@ -1545,7 +1569,8 @@ async function checkAccess() {
       if (st === 'error') S.sync = 'error';
       updateChrome();
     });
-  }
+    startIdleWatch();
+  } else stopIdleWatch();
   renderShell();
   if (!location.hash) history.replaceState(null, '', '#/overview');
   route(true);
@@ -1595,7 +1620,7 @@ async function boot() {
   }
   S.db.onAuth((u) => {
     S.user = u; S.me = null; lastRouteKey = '';
-    if (!u) { renderLogin(); return; }
+    if (!u) { stopIdleWatch(); renderLogin(idleNote); idleNote = ''; return; }
     checkAccess();
   });
   window.addEventListener('online', () => { if (S.sync === 'offline') { S.sync = 'connecting'; updateChrome(); } });
