@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const APP_VERSION = '2026.12.19.1';
+const APP_VERSION = '2026.12.21.1';
 const STATUS = {
   received: { label: '접수' },
   progress: { label: '진행 중' },
@@ -273,7 +273,7 @@ function renderDenied(email, reason = '') {
   gate(`
     <div class="gate-emoji">🔒</div>
     <h1>허용되지 않은 계정입니다</h1>
-    <p><span class="mail">${esc(email)}</span><br>이 계정은 사용자 명단에 없습니다. 관리자에게 이 이메일 주소를 명단에 추가해 달라고 요청해 주세요.</p>
+    <p><span class="mail">${esc(email)}</span><br>지금 로그인된 계정은 위 주소이며, 이 계정은 사용자 명단에 없습니다. 평소 쓰던 계정과 다르다면 아래 단추로 계정을 바꿔 주세요. 같은 계정이라면 관리자에게 이 주소를 명단에 추가해 달라고 요청해 주세요.</p>
     ${reason ? `<div class="note err" style="margin-bottom:12px">${esc(reason)}</div>` : ''}
     <button class="btn" data-act="signout">다른 계정으로 로그인</button>
     <div class="gate-foot">앱 ${APP_VERSION}</div>`);
@@ -876,6 +876,7 @@ const actions = {
     try { await S.db.signIn(); } catch (e) { renderLogin(loginErrorText(e)); }
   },
   async signout() { await S.db.signOut(); },
+  retryAccess() { checkAccess(); },
   back() { if (history.length > 1 && sessionStorage.getItem('inApp')) history.back(); else location.hash = '#/records'; },
   meeting() {
     S.meeting = !S.meeting;
@@ -1168,6 +1169,59 @@ function startData() {
   }, onErr);
 }
 
+// 로그인한 계정이 명단에 있는지 확인합니다.
+// "명단에 없음"과 "저장소에 연결하지 못함"은 원인이 다르므로 서로 다른 화면으로 안내합니다.
+async function checkAccess() {
+  const u = S.user; if (!u) return;
+  renderLoading('권한을 확인하는 중');
+  let me = null;
+  try {
+    me = await Promise.race([
+      S.db.getMe(u.email),
+      new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), 20000)),
+    ]);
+  } catch (e) {
+    console.error(e);
+    if (S.user !== u) return;
+    renderConnError(u.email, e);
+    return;
+  }
+  if (S.user !== u) return;
+  if (!me) { renderDenied(u.email); return; }
+  S.me = { ...me, name: me.name || u.name };
+  renderShell();
+  if (!location.hash) history.replaceState(null, '', '#/overview');
+  route(true);
+  startData();
+}
+async function renderConnError(email, e) {
+  const code = (e && (e.code || e.message)) || 'unknown';
+  const draw = (reason) => gate(`
+    <div class="gate-emoji">📡</div>
+    <h1>저장소에 연결하지 못했습니다</h1>
+    <p><span class="mail">${esc(email)}</span><br>로그인은 되었지만, 이 계정의 권한을 확인할 데이터 저장소에 연결하지 못했습니다. 계정이 명단에 없다는 뜻이 아닙니다.</p>
+    <div class="note err" style="margin-bottom:12px;text-align:left">${reason}</div>
+    <button class="btn dark" data-act="retryAccess" style="margin-bottom:8px">다시 시도</button>
+    <button class="btn" data-act="signout">다른 계정으로 로그인</button>
+    <div class="gate-foot">앱 ${APP_VERSION} · 오류 코드 ${esc(code)}</div>`);
+  if (!navigator.onLine) { draw('이 기기가 인터넷에 연결되어 있지 않습니다.'); return; }
+  draw('연결 상태를 확인하는 중입니다.');
+  // 이 네트워크에서 Firebase 서버 주소 자체가 막혀 있는지 확인합니다.
+  let blocked = false;
+  try {
+    await Promise.race([
+      fetch('https://firestore.googleapis.com/', { mode: 'no-cors', cache: 'no-store' }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
+    ]);
+  } catch (err) { blocked = true; }
+  if (S.me || !S.user || S.user.email !== email) return;
+  draw(blocked
+    ? '이 네트워크에서 데이터 저장소 주소(firestore.googleapis.com)로 가는 접속이 차단된 것으로 보입니다. 사내망처럼 인터넷이 제한된 환경에서 나타나는 증상이며, 다른 네트워크(휴대폰 등)에서는 정상적으로 열립니다.'
+    : (e && e.code === 'permission-denied'
+      ? '저장소가 이 요청을 거부했습니다. Firebase 보안 규칙이 올바르게 게시되어 있는지 확인이 필요합니다.'
+      : '저장소 주소에는 닿았지만 응답을 받지 못했습니다. 네트워크의 보안 장비가 실시간 연결을 막고 있거나 일시적인 장애일 수 있습니다. 잠시 후 다시 시도해 주세요.'));
+}
+
 async function boot() {
   renderLoading();
   try {
@@ -1177,18 +1231,10 @@ async function boot() {
     gate(`<div class="gate-emoji">⚠️</div><h1>앱을 시작하지 못했습니다</h1><p>Firebase 연결 파일을 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p><button class="btn" onclick="location.reload()">다시 시도</button>`);
     return;
   }
-  S.db.onAuth(async (u) => {
+  S.db.onAuth((u) => {
     S.user = u; S.me = null; lastRouteKey = '';
     if (!u) { renderLogin(); return; }
-    renderLoading('권한을 확인하는 중');
-    let me = null;
-    try { me = await S.db.getMe(u.email); } catch (e) { console.error(e); }
-    if (!me) { renderDenied(u.email); return; }
-    S.me = { ...me, name: me.name || u.name };
-    renderShell();
-    if (!location.hash) history.replaceState(null, '', '#/overview');
-    route(true);
-    startData();
+    checkAccess();
   });
   window.addEventListener('online', () => { if (S.sync === 'offline') { S.sync = 'connecting'; updateChrome(); } });
   window.addEventListener('offline', () => { S.sync = 'offline'; updateChrome(); });
