@@ -1,11 +1,14 @@
 // 회의 자료 내보내기: 인터넷 없이 열리는 HTML 한 개와 서식이 들어간 엑셀 한 개를 기기 안에서 만듭니다.
 // 서버로 보내는 것은 없으며, 만든 파일은 공유(메일 첨부)하거나 저장할 수 있습니다.
 
-const STATUS = { received: '접수', progress: '진행 중', hold: '보류', done: '완료' };
-const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
+const STATUS = { progress: '진행 중', hold: '보류', done: '완료' };
+const STATUS_KEYS = ['progress', 'hold', 'done'];
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
-const ORIGIN = { in: '소통 요청', out: '소통 필요' };
+const ORIGIN = { in: '조합 요청', out: '노경 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
+const tgList = (r) => (Array.isArray(r.targets) ? r.targets : (r.channel ? [r.channel] : []));
+const covered = (r) => new Set((r.followups || []).map((f) => f.target).filter(Boolean));
+const fuPeople = (f, nameOf) => (Array.isArray(f.people) && f.people.length ? f.people.join(', ') : (f.byName || nameOf(f.by)));
 const SOON_DAYS = 7;
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -51,16 +54,17 @@ function prepare(records, now) {
   const byStatus = STATUS_KEYS.map((k) => ({ label: STATUS[k], n: live.filter((r) => r.status === k).length, tone: k === 'done' ? 'ok' : '' }));
   const owOpen = group(open, 'owner', '미정'); const owOver = group(over, 'owner', '미정');
   const byOwner = [...owOpen.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: owOver.get(k) || 0 }));
-  const chAll = group(live, 'channel', '미입력'); const chOpen = group(open, 'channel', '미입력');
+  const countTargets = (list) => { const m = new Map(); list.forEach((r) => (tgList(r).length ? tgList(r) : ['미입력']).forEach((k) => m.set(k, (m.get(k) || 0) + 1))); return m; };
+  const chAll = countTargets(live); const chOpen = countTargets(open);
   const byChannel = [...chAll.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: chOpen.get(k) || 0 }));
-  const byOrigin = ['in', 'out'].map((k) => ({ label: ORIGIN[k], n: live.filter((r) => og(r) === k).length, extra: open.filter((r) => og(r) === k).length }));
+  const byOrigin = ['in', 'out'].map((k) => {
+    const a = live.filter((r) => og(r) === k); const o = open.filter((r) => og(r) === k);
+    return { key: k, label: ORIGIN[k], n: a.length, open: o.length, over: over.filter((r) => og(r) === k).length, soon: soon.filter((r) => og(r) === k).length, done: a.filter((r) => r.status === 'done').length };
+  });
   const hasCat = live.some((r) => r.category);
   const catAll = group(live, 'category', '미분류'); const catOpen = group(open, 'category', '미분류');
   const byCat = [...catAll.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ label: k, n, extra: catOpen.get(k) || 0 }));
-  const months = [];
-  for (let i = 5; i >= 0; i--) { const m = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`); }
-  const byMonth = months.map((m) => ({ label: `${Number(m.slice(5))}월`, n: records.filter((r) => (r.date || '').startsWith(m)).length, extra: records.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(m)).length }));
-  return { today, open, done, shelved, over, soon, avgLead, onTimeRate, byStatus, byOwner, byChannel, byOrigin, byCat, hasCat, byMonth, total: records.length };
+  return { today, open, done, shelved, over, soon, avgLead, onTimeRate, byStatus, byOwner, byChannel, byOrigin, byCat, hasCat, total: records.length };
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -112,7 +116,7 @@ table.stat .bar i{display:block;height:100%;background:var(--accent)}
 table.stat .bar i.ok{background:var(--ok)}
 table.stat td.n{text-align:right;font-weight:800;font-variant-numeric:tabular-nums}
 table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-weight:400}
-.cols{display:grid;grid-template-columns:64px 90px 96px minmax(0,1.5fr) 70px 132px 96px minmax(0,1fr);gap:0}
+.cols{display:grid;grid-template-columns:64px 118px 96px minmax(0,1.5fr) 70px 132px 96px minmax(0,1fr);gap:0}
 .list{border:1px solid var(--line);border-top:2px solid var(--ink);background:#fff}
 .list.alert{border-top-color:var(--danger)}
 .head{background:var(--tint);border-bottom:1px solid var(--line-dash);font-size:12px;font-weight:800;color:var(--text2)}
@@ -135,6 +139,14 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
 .tag,.st,.due{display:inline-block;border-radius:3px;padding:1px 8px;font-size:11px;font-weight:800;white-space:nowrap}
 .tag{background:var(--tint);color:#5c5449;font-weight:700}
 .tag.og{background:#fff;color:#9a7636;border:1px solid #b08d4f;padding:1px 6px;border-radius:3px;font-size:11px}
+.tg{display:inline-block;font-size:12px;font-weight:700;color:#6f675e;border:1px solid var(--line);background:#fff;border-radius:3px;padding:1px 6px;margin:1px 4px 1px 0;white-space:nowrap}
+.tg.ok{color:#35603f;background:#edf3ee;border-color:transparent}
+.og-panels{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}.og-panels .summary{margin-top:0}
+.summary.og-out{background:#fff;color:var(--ink);border:1px solid var(--ink)}.summary.og-out .s-head span{color:#8a8177}
+.summary.og-out .s-cell{background:#f8f4ec}.summary.og-out .s-cell .k{color:#6f675e}
+.summary.og-out .s-cell.alert .v{color:#b5424e}.summary.og-out .s-cell.warn .v{color:#c2410c}
+.tl .who{font-size:12px;color:#8a8177;margin-top:2px}
+@media(max-width:900px){.og-panels{grid-template-columns:1fr}}
 .st-received{background:var(--info-bg);color:var(--info-text)}.st-progress{background:#e9eef7;color:#2f4f86}.st-done{background:var(--ok-bg);color:var(--ok-text)}.st-hold{background:#efebe6;color:var(--text2)}
 .due{background:var(--tint2);color:var(--text2);font-variant-numeric:tabular-nums}
 .due.over{background:var(--danger-bg);color:var(--danger)}.due.soon{background:var(--hot-bg);color:var(--hot)}.due.ok{background:var(--ok-bg);color:var(--ok-text)}
@@ -170,7 +182,7 @@ table.stat td.n.bad{color:var(--danger)}table.stat td.n.zero{color:#c3bcae;font-
 @media print{
   body{background:#fff;font-size:12px}
   .rec{break-inside:avoid}
-  .summary,.s-cell,.head,table.stat thead th,.bar i,.st,.due,.tag{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .summary,.s-cell,.head,table.stat thead th,.bar i,.st,.due,.tag,.tg{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 .shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;background:#fff;border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column}
@@ -274,6 +286,7 @@ function statTable(head, rows, emptyText, extraCls) {
   return `<table class="stat"><thead><tr><th colspan="2">${head[0]}</th>${head.slice(1).map((h) => `<th class="r">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((x) => `<tr><th>${esc(x.label)}</th><td class="b"><span class="bar"><i class="${x.tone || ''}" style="width:${(x.n / max) * 100}%"></i></span></td><td class="n">${x.n}</td>${x.extra === undefined ? '' : `<td class="n ${extraCls ? (x.extra ? 'bad' : 'zero') : ''}">${x.extra}</td>`}</tr>`).join('')}</tbody></table>`;
 }
 
+const tgCells = (r) => { const c = covered(r); return tgList(r).map((t) => `<span class="tg${c.has(t) ? ' ok' : ''}">${c.has(t) ? '✓ ' : ''}${esc(t)}</span>`).join(''); };
 function recHTML(r, P, nameOf) {
   const due = dueInfo(r, P.today);
   const fus = sortedFus(r, true); const lf = fus[0];
@@ -281,8 +294,8 @@ function recHTML(r, P, nameOf) {
     ? `${shortDate(r.dueDate)} ${r.status === 'done' ? (r.completedAt ? `<span class="due ${r.completedAt <= r.dueDate ? 'ok' : 'over'}">${r.completedAt <= r.dueDate ? '준수' : `${daysBetween(r.dueDate, r.completedAt)}일 초과`}</span>` : '') : (due ? `<span class="due ${due.cls}">${due.text}</span>` : '')}`
     : '<span style="color:#c3bcae">-</span>';
   return `<details class="rec" id="rec-${esc(r.id)}" data-status="${esc(r.status)}" data-origin="${og(r)}" data-cat="${esc(r.category || '')}"><summary class="cols">
-    <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">소통 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+    <span class="d">${shortDate(r.date)}</span><span>${tgCells(r)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
+    <span class="t">${r.priority === 'high' ? '<span class="pri" title="중요">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">노경 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
     <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${dueCell}</span><span>${esc(r.owner)}</span>
     <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary>
     <div class="body">
@@ -290,7 +303,7 @@ function recHTML(r, P, nameOf) {
         <div class="info">
           <div><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
           <div><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
-          <div><span class="k">대상자</span><span class="v">${esc(r.channel) || '-'}</span></div>
+          <div><span class="k">대상자</span><span class="v">${tgCells(r) || '-'}</span></div>
           <div><span class="k">납기일</span><span class="v">${r.dueDate ? fullDate(r.dueDate) : '없음'}</span></div>
           <div><span class="k">F/up 담당</span><span class="v">${esc(r.owner) || '미정'}</span></div>
           <div><span class="k">중요도</span><span class="v">${PRIORITY[r.priority || 'normal']}</span></div>
@@ -298,7 +311,7 @@ function recHTML(r, P, nameOf) {
           ${r.completedAt ? `<div><span class="k">완료일</span><span class="v">${fullDate(r.completedAt)}</span></div>` : ''}
           <div><span class="k">등록</span><span class="v">${esc(nameOf(r.createdBy))}</span></div>
         </div></div>
-      <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div><div class="box">${fus.length ? `<ul class="tl">${fus.map((f) => `<li><div class="h"><b>${fullDate(f.date)}</b>${esc(f.byName || nameOf(f.by))}</div><div class="x">${esc(f.text)}</div></li>`).join('')}</ul>` : '<div class="empty">아직 F/up 내역이 없습니다.</div>'}</div></div>
+      <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div><div class="box">${fus.length ? `<ul class="tl">${fus.map((f) => `<li><div class="h"><b>${fullDate(f.date)}</b>${f.target ? `<span class="tg ok">${esc(f.target)}</span>` : ''}</div><div class="who">소통한 인원: ${esc(fuPeople(f, nameOf))}</div><div class="x">${esc(f.text)}</div></li>`).join('')}</ul>` : '<div class="empty">아직 F/up 내역이 없습니다.</div>'}</div>${r.note ? `<div class="eyebrow" style="margin-top:14px">비고</div><div class="box"><div class="text">${esc(r.note)}</div></div>` : ''}</div>
     </div></details>`;
 }
 
@@ -307,8 +320,8 @@ function overRowsHTML(list, P) {
   return `<div class="list alert"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
     ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
       return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
-        <span class="d">${shortDate(r.date)}</span><span>${esc(r.channel)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
-        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">소통 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
+        <span class="d">${shortDate(r.date)}</span><span>${tgCells(r)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
+        <span class="t">${r.priority === 'high' ? '<span class="pri">● </span>' : ''}${og(r) === 'out' ? '<span class="tag og">노경 필요</span> ' : ''}${esc(r.title)}${r.content ? `<span class="snip">${esc(oneLine(r.content, 150))}</span>` : ''}</span>
         <span><span class="st st-${r.status}">${STATUS[r.status] || ''}</span></span><span>${shortDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}</span><span>${esc(r.owner)}</span>
         <span class="fu">${lf ? `<b>${shortDate(lf.date)}</b> ${esc(oneLine(lf.text, 90))}` : ''}</span></summary></div>`; }).join('')}</div>`;
 }
@@ -339,12 +352,12 @@ function buildHTML(P, ctx) {
       <span id="recTools" style="display:none"><button id="openAll">모두 펼치기</button> <button id="closeAll">모두 접기</button></span><button id="print">인쇄</button></header>
 
     <section class="view" id="view-overview">
-      <div class="summary"><div class="s-head"><b>현황</b><span>${stampText}</span></div><div class="s-grid">
-        <div class="s-cell"><span class="v">${P.open.length}</span><span class="k">진행 중</span></div>
-        <div class="s-cell ${P.over.length ? 'alert' : ''}"><span class="v">${P.over.length}</span><span class="k">납기 지남</span></div>
-        <div class="s-cell ${P.soon.length ? 'warn' : ''}"><span class="v">${P.soon.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></div>
-        <div class="s-cell"><span class="v">${P.done.filter((r) => (r.completedAt || '').startsWith(ymd(now).slice(0, 7))).length}</span><span class="k">이달 완료</span></div>
-      </div></div>
+      <div class="og-panels">${P.byOrigin.map((o) => `<div class="summary og-${o.key}"><div class="s-head"><b>${o.label}</b><span>전체 ${o.n}건 · ${stampText}</span></div><div class="s-grid">
+        <div class="s-cell"><span class="v">${o.open}</span><span class="k">진행 중</span></div>
+        <div class="s-cell ${o.over ? 'alert' : ''}"><span class="v">${o.over}</span><span class="k">납기 지남</span></div>
+        <div class="s-cell ${o.soon ? 'warn' : ''}"><span class="v">${o.soon}</span><span class="k">${SOON_DAYS}일 내 납기</span></div>
+        <div class="s-cell"><span class="v">${o.done}</span><span class="k">완료</span></div>
+      </div></div>`).join('')}</div>
       <div class="kpis">
         <div class="kpi"><span class="k">전체 기록</span><span class="v">${liveTotal}<small>건</small></span></div>
         <div class="kpi"><span class="k">완료율</span><span class="v">${doneRate}<small>%</small></span></div>
@@ -354,8 +367,6 @@ function buildHTML(P, ctx) {
       ${P.over.length ? `<h2 class="alert">납기가 지난 기록 <small>${P.over.length}건</small></h2>${overRowsHTML(P.over, P)}` : ''}
       <div class="stat-grid">
         <div><h2>상태별 <small>보관 제외</small></h2>${statTable(['상태', '건수'], P.byStatus, '')}</div>
-        <div><h2>구분별</h2>${statTable(['구분', '전체', '진행 중'], P.byOrigin, '')}</div>
-        <div><h2>월별 추이 <small>최근 6개월</small></h2>${statTable(['월', '접수', '완료'], P.byMonth, '')}</div>
         <div><h2>대상자별</h2>${statTable(['대상자', '전체', '진행 중'], P.byChannel, '아직 기록이 없습니다.')}</div>
         <div><h2>F/up 담당별 <small>진행 중인 기록</small></h2>${statTable(['담당', '진행 중', '납기 지남'], P.byOwner, '진행 중인 기록이 없습니다.', true)}</div>
         ${P.hasCat ? `<div><h2>카테고리별</h2>${statTable(['카테고리', '전체', '진행 중'], P.byCat, '')}</div>` : ''}
@@ -450,18 +461,19 @@ async function buildXLSX(P, ctx) {
   const wb = new ExcelJS.Workbook();
   wb.creator = '소통기록'; wb.created = now;
 
-  const fuText = (r) => sortedFus(r, false).map((f) => `[${f.date}] ${f.text} (${f.byName || nameOf(f.by)})`).join('\n');
+  const fuText = (r) => sortedFus(r, false).map((f) => `[${f.date}${f.target ? ` · ${f.target}` : ''}] ${f.text} (${fuPeople(f, nameOf)})`).join('\n');
+  const pendingText = (r) => { const c = covered(r); return tgList(r).filter((t) => !c.has(t)).join(', '); };
   const lastFuDate = (r) => { const f = sortedFus(r, true)[0]; return f ? f.date : ''; };
   const bold = (cell, argb) => { cell.font = { ...cell.font, bold: true, color: { argb: argb || C.ink } }; };
   const statusStyle = (cell, r) => {
-    const m = { received: ['FFF6EFE0', 'FF7A5F2A'], progress: ['FFE9EEF7', 'FF2F4F86'], hold: ['FFEFEBE6', 'FF6F675E'], done: [C.okBg, C.ok] }[r.status];
+    const m = { progress: ['FFE9EEF7', 'FF2F4F86'], hold: ['FFEFEBE6', 'FF6F675E'], done: [C.okBg, C.ok] }[r.status];
     if (m) { cell.fill = fill(m[0]); bold(cell, m[1]); }
   };
   const base = [
     { header: 'No', width: 5, align: 'center', value: (r, i) => i + 1 },
     { header: '구분', width: 10, align: 'center', value: (r) => ORIGIN[og(r)], style: (c, r) => { if (og(r) === 'out') bold(c, C.accent); } },
     { header: '소통일', width: 11.5, align: 'center', value: (r) => r.date || '' },
-    { header: '대상자', width: 11, align: 'center', value: (r) => r.channel || '' },
+    { header: '대상자', width: 16, align: 'center', value: (r) => tgList(r).join('\n') },
     { header: '카테고리', width: 11, align: 'center', value: (r) => r.category || '' },
     { header: '요지', width: 34, value: (r) => r.title, style: (c) => bold(c) },
     { header: '상세 내용', width: 46, value: (r) => r.content || '' },
@@ -474,8 +486,10 @@ async function buildXLSX(P, ctx) {
     { header: '납기 상태', width: 11, align: 'center', value: (r) => { const d = dueInfo(r, P.today); return d ? d.text : ''; },
       style: (c, r) => { const d = dueInfo(r, P.today); if (d && d.cls === 'over') { c.fill = fill(C.dangerBg); bold(c, C.danger); } else if (d && d.cls === 'soon') { c.fill = fill(C.hotBg); bold(c, C.hot); } } },
     { header: 'F/up 담당', width: 11, align: 'center', value: (r) => r.owner || '' },
+    { header: '소통 남은 대상', width: 16, align: 'center', value: pendingText, style: (c) => { if (c.value) bold(c, C.danger); } },
     { header: '최근 F/up일', width: 11.5, align: 'center', value: lastFuDate },
     { header: 'F/up 내역', width: 58, value: fuText },
+    { header: '비고', width: 30, value: (r) => r.note || '' },
     { header: '등록자', width: 10, align: 'center', value: (r) => nameOf(r.createdBy) },
   ];
   const doneCols = [
@@ -488,6 +502,7 @@ async function buildXLSX(P, ctx) {
     { header: '처리 일수', width: 9, align: 'center', value: (r) => (r.date && r.completedAt ? Math.max(0, daysBetween(r.date, r.completedAt)) : '') },
     { header: 'F/up 담당', width: 11, align: 'center', value: (r) => r.owner || '' },
     { header: 'F/up 내역', width: 58, value: fuText },
+    { header: '비고', width: 30, value: (r) => r.note || '' },
     { header: '보관', width: 7, align: 'center', value: (r) => (r.archived ? '보관' : '') },
     { header: '등록자', width: 10, align: 'center', value: (r) => nameOf(r.createdBy) },
   ];
@@ -515,8 +530,9 @@ async function buildXLSX(P, ctx) {
     ['해결', `${P.done.length}건`], ['평균 처리 기간', P.avgLead === null ? '-' : `${P.avgLead}일`], ['납기 준수율', P.onTimeRate === null ? '-' : `${P.onTimeRate}%`],
   ], redIfPositive((vals) => vals[0].includes('납기 지남')));
   left = block(2, left, '상태별 (보관 제외)', ['상태', '건수'], P.byStatus.map((x) => [x.label, x.n]));
-  left = block(2, left, '구분별', ['구분', '전체', '미해결'], P.byOrigin.map((x) => [x.label, x.n, x.extra]));
-  left = block(2, left, '월별 추이 (최근 6개월)', ['월', '접수', '완료'], P.byMonth.map((x) => [x.label, x.n, x.extra]));
+  P.byOrigin.forEach((x) => {
+    left = block(2, left, `${x.label} 현황`, ['항목', '값'], [['전체', `${x.n}건`], ['미해결', `${x.open}건`], ['  그중 납기 지남', x.over], [`  그중 ${SOON_DAYS}일 내 납기`, x.soon], ['해결', `${x.done}건`]], redIfPositive((vals) => vals[0].includes('납기 지남')));
+  });
   let right = block(6, 4, 'F/up 담당별 (미해결)', ['담당', '미해결', '납기 지남'], P.byOwner.map((x) => [x.label, x.n, x.extra]), redIfPositive((vals, i) => i === 2));
   right = block(6, right, '대상자별', ['대상자', '전체', '미해결'], P.byChannel.map((x) => [x.label, x.n, x.extra]));
   if (P.hasCat) block(6, right, '카테고리별', ['카테고리', '전체', '미해결'], P.byCat.map((x) => [x.label, x.n, x.extra]));
@@ -532,10 +548,11 @@ async function buildXLSX(P, ctx) {
   addTableSheet(wb, 'FUP 내역', `F/up 내역 ${fuRows.length}건`, `${stampText} · 최근 날짜 순`, [
     { header: 'No', width: 5, align: 'center', value: (x, i) => i + 1 },
     { header: 'F/up 날짜', width: 11.5, align: 'center', value: (x) => x.f.date || '' },
-    { header: 'F/up 내용', width: 64, value: (x) => x.f.text || '' },
-    { header: '작성자', width: 10, align: 'center', value: (x) => x.f.byName || nameOf(x.f.by) },
+    { header: '소통 대상', width: 14, align: 'center', value: (x) => x.f.target || '' },
+    { header: '소통한 인원', width: 16, align: 'center', value: (x) => fuPeople(x.f, nameOf) },
+    { header: '소통 내용', width: 64, value: (x) => x.f.text || '' },
     { header: '기록 요지', width: 36, value: (x) => x.r.title, style: (c) => bold(c) },
-    { header: '대상자', width: 11, align: 'center', value: (x) => x.r.channel || '' },
+    { header: '기록 대상자', width: 16, align: 'center', value: (x) => tgList(x.r).join('\n') },
     { header: '소통일', width: 11.5, align: 'center', value: (x) => x.r.date || '' },
     { header: '상태', width: 9, align: 'center', value: (x) => STATUS[x.r.status] || '', style: (c, x) => statusStyle(c, x.r) },
   ], fuRows, C.accent);

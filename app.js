@@ -1,22 +1,35 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.9';
+const APP_VERSION = '2026.12.21.10';
 const STATUS = {
-  received: { label: '접수' },
   progress: { label: '진행 중' },
   hold: { label: '보류' },
   done: { label: '완료' },
 };
-const STATUS_KEYS = ['received', 'progress', 'hold', 'done'];
-// 구분: 소통 요청(in)과 소통 필요(out). 값이 없는 기존 기록은 소통 요청으로 봅니다.
-const ORIGIN = { in: '소통 요청', out: '소통 필요' };
+const STATUS_KEYS = ['progress', 'hold', 'done'];
+// 구분: 조합 요청(in)과 노경 필요(out). 값이 없는 기존 기록은 조합 요청으로 봅니다.
+const ORIGIN = { in: '조합 요청', out: '노경 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
-const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">소통 필요</span>' : '');
+const originTag = (r) => (og(r) === 'out' ? '<span class="tag og">노경 필요</span>' : '');
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
 const SOON_DAYS = 7;
-const TARGETS = ['위원장', '지부장', '사무국장', '사무장', '상근부장'];
+// 대상자: 사업장별 직책. 기록의 channel 항목에 "파주 위원장, 구미 지부장"처럼 쉼표로 이어서 저장합니다.
+const TARGET_GROUPS = [
+  { site: '파주', roles: ['위원장', '사무국장', '사무장', '기획부장', '총무부장', '조직부장', '여성부장'] },
+  { site: '구미', roles: ['지부장', '사무장', '기획부장', '총무부장', '여성부장'] },
+];
+const TARGET_ALL = TARGET_GROUPS.flatMap((g) => g.roles.map((x) => `${g.site} ${x}`));
+// 대상자를 한 명만 고르던 이전 기록의 값을 새 이름으로 읽습니다(사업장이 분명한 직책만).
+const LEGACY_TARGET = { 위원장: '파주 위원장', 사무국장: '파주 사무국장', 지부장: '구미 지부장' };
+const targetsOf = (r) => splitNames(r.channel).map((x) => LEGACY_TARGET[x] || x);
+// 저장소에서 읽은 기록을 화면에서 쓰는 형태로 맞춥니다. 이전의 '접수' 상태는 '진행 중'으로 봅니다.
+const normRec = (r) => { const targets = targetsOf(r); return { followups: [], ...r, status: r.status === 'received' ? 'progress' : r.status, targets, channel: targets.join(', ') }; };
+const coveredSet = (r) => new Set((r.followups || []).map((f) => f.target).filter(Boolean));
+const allCovered = (r, fus) => { const c = new Set((fus || r.followups || []).map((f) => f.target).filter(Boolean)); return (r.targets || []).length > 0 && r.targets.every((t) => c.has(t)); };
+const targetShort = (r) => (r.targets.length > 1 ? `${r.targets[0]} 외 ${r.targets.length - 1}` : (r.targets[0] || ''));
+const splitNames = (t) => [...new Set(String(t || '').split(/[,，、]+/).map((x) => x.trim()).filter(Boolean))];
 
 const params = new URLSearchParams(location.search);
 const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -140,6 +153,7 @@ async function createFirebaseDB() {
     setMember(email, { name, role, mail }) {
       return fb.setDoc(fb.doc(db, 'members', email), { name, role, ...(mail ? { mail } : {}), ...meta() });
     },
+    setMyMail(email, mail) { return fb.updateDoc(fb.doc(db, 'members', email), { mail, ...meta() }); },
     deleteMember(email) { return fb.deleteDoc(fb.doc(db, 'members', email)); },
     saveSettings(data) { return fb.setDoc(fb.doc(db, 'config', 'settings'), { ...data, ...meta() }); },
   };
@@ -198,6 +212,7 @@ function createDemoDB() {
       if (m) { Object.assign(m, { name, role }); if (mail) m.mail = mail; else delete m.mail; } else data.members.push({ email, name, role, ...(mail ? { mail } : {}) });
       save();
     },
+    async setMyMail(email, mail) { const m = data.members.find((x) => x.email === email); if (m) { m.mail = mail; save(); } },
     async deleteMember(email) { data.members = data.members.filter((m) => m.email !== email); save(); },
     async saveSettings(s) { data.settings = { ...s }; save(); },
   };
@@ -207,7 +222,7 @@ function seedDemo() {
   const t = today();
   const fu = (d, text, by = 'demo@example.com', byName = '미리보기 사용자') => ({ id: uid(), date: d, text, by, byName, at: new Date().toISOString() });
   const base = (o) => ({
-    id: uid(), channel: '', content: '', category: '', priority: 'normal', status: 'received', dueDate: '', owner: '',
+    id: uid(), channel: '', content: '', category: '', priority: 'normal', status: 'progress', dueDate: '', owner: '',
     followups: [], archived: false, completedAt: '', createdBy: 'demo@example.com', createdAt: new Date().toISOString(),
     updatedBy: 'demo@example.com', updatedAt: new Date().toISOString(), ...o,
   });
@@ -221,10 +236,10 @@ function seedDemo() {
     logs: [],
     records: [
       base({ date: addDays(t, -12), channel: '사무국장', title: '하계휴양소 추가 확보 요청', content: '성수기 휴양소 배정 경쟁률이 높아 추가 확보를 요청함.\n- 동해권 1개소 추가 희망', category: '복리후생', priority: 'high', status: 'progress', dueDate: addDays(t, -3), owner: '담당자 A', followups: [fu(addDays(t, -9), '후보지 3곳 견적 요청함'), fu(addDays(t, -5), '견적 2곳 회신, 1곳 대기 중', 'member1@example.com', '담당자 A')] }),
-      base({ date: addDays(t, -6), channel: '지부장', title: '교대조 휴게실 냉방 개선', content: '야간조 휴게실 냉방 불량 민원 전달받음.', category: '근무제도', status: 'received', dueDate: addDays(t, 2), owner: '담당자 B' }),
+      base({ date: addDays(t, -6), channel: '지부장', title: '교대조 휴게실 냉방 개선', content: '야간조 휴게실 냉방 불량 민원 전달받음.', category: '근무제도', status: 'progress', dueDate: addDays(t, 2), owner: '담당자 B' }),
       base({ origin: 'out', date: addDays(t, -4), channel: '위원장', title: '분기 정기 협의회 안건 사전 협의', content: '다음 분기 협의회 안건 3건을 사전에 설명하고 의견을 들어야 함.', category: '정기 협의회', priority: 'high', status: 'progress', dueDate: addDays(t, 5), owner: '미리보기 사용자', followups: [fu(addDays(t, -2), '안건 초안 공유함')] }),
       base({ date: addDays(t, -20), channel: '사무장', title: '경조금 지급 기준 문의', content: '형제자매 경조금 지급 범위 문의.', category: '복리후생', status: 'done', dueDate: addDays(t, -15), owner: '담당자 A', completedAt: addDays(t, -16), followups: [fu(addDays(t, -16), '규정 발췌본 전달, 종결')] }),
-      base({ date: addDays(t, -2), channel: '상근부장', title: '학자금 신청 일정 안내 요청', category: '복리후생', priority: 'low', status: 'received', dueDate: addDays(t, 14), owner: '담당자 B' }),
+      base({ date: addDays(t, -2), channel: '상근부장', title: '학자금 신청 일정 안내 요청', category: '복리후생', priority: 'low', status: 'progress', dueDate: addDays(t, 14), owner: '담당자 B' }),
       base({ date: addDays(t, -30), channel: '현장 대의원', title: '작업복 교체 주기 단축 건의', category: '기타', status: 'hold', dueDate: addDays(t, -10), owner: '담당자 A', followups: [fu(addDays(t, -25), '예산 검토 필요하여 보류')] }),
     ],
   };
@@ -239,7 +254,7 @@ const S = {
   loaded: false, sync: 'connecting',
   filters: { q: '', status: 'open', cat: '', origin: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
-  draft: { id: '', text: '', date: '' }, histOpen: '',
+  draft: { id: '', text: '', date: '', target: '', people: [], etc: '', note: null }, histOpen: '',
 };
 const canEdit = () => S.me && ['admin', 'editor'].includes(S.me.role);
 const isAdmin = () => S.me && S.me.role === 'admin';
@@ -404,18 +419,20 @@ function itemHTML(r, opts = {}) {
   const sel = opts.selected === r.id;
   return `<button class="item${sel ? ' sel' : ''}${r.archived ? ' archived' : ''}" data-go="#/records/${r.id}">
     <div class="i-main">
-      <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.channel ? `<span class="ch">${esc(r.channel)}</span>` : ''}<span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${originTag(r)}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>
+      <div class="item-top"><span class="d">${shortDate(r.date)}</span>${r.targets.length ? `<span class="ch">${esc(targetShort(r))}</span>` : ''}<span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span>${originTag(r)}${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>
       <div class="item-title">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${esc(r.title)}</div>
     </div>
     <div class="i-owner">${r.owner ? esc(r.owner) : '<span class="none">미정</span>'}</div>
     <div class="i-due">${r.dueDate ? `<b>${shortDate(r.dueDate)}</b>${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span class="none">-</span>'}</div>
   </button>`;
 }
+// 대상자 표시: F/up으로 소통을 마친 대상자에는 확인 표시를 붙입니다.
+const targetCells = (r) => { const c = coveredSet(r); return r.targets.map((t) => `<span class="tg${c.has(t) ? ' ok' : ''}">${c.has(t) ? '✓ ' : ''}${esc(t)}</span>`).join(''); };
 const oneLine = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n) + '…' : x; };
 function rowHTML(r, selId) {
   const due = dueInfo(r); const lf = lastFu(r); const sel = selId === r.id;
   return `<tr class="${sel ? 'sel' : ''}${r.archived ? ' archived' : ''}" data-go="${sel ? '#/records' : `#/records/${r.id}`}">
-    <td class="d">${shortDate(r.date)}</td><td class="nw">${esc(r.channel)}</td><td class="nw">${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</td>
+    <td class="d">${shortDate(r.date)}</td><td class="nw tgs">${targetCells(r)}</td><td class="nw">${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</td>
     <td class="t">${r.priority === 'high' ? '<span class="pri-high" title="중요">● </span>' : ''}${originTag(r) ? originTag(r) + ' ' : ''}${esc(r.title)}${r.content ? `<div class="snip">${esc(oneLine(r.content, 140))}</div>` : ''}</td>
     <td class="nw"><span class="st st-${r.status}">${STATUS[r.status]?.label || ''}</span></td>
     <td class="nw">${r.dueDate ? `${shortDate(r.dueDate)} ${due && r.status !== 'done' ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-faint)">-</span>'}</td>
@@ -455,12 +472,27 @@ function renderOverview(view) {
 
   // 상태별
   const byStatus = STATUS_KEYS.map((k) => ({ label: STATUS[k].label, n: active().filter((r) => r.status === k).length, tone: k === 'done' ? 'ok' : '' }));
-  // 구분별: 전체 건수와 진행 중 건수
-  const byOrigin = ['in', 'out'].map((k) => ({ label: ORIGIN[k], n: active().filter((r) => og(r) === k).length, extra: [{ v: open.filter((r) => og(r) === k).length }] }));
+  // 구분별 현황: 조합 요청과 노경 필요를 각각 보여 줍니다.
+  const originPanel = (k) => {
+    const a = active().filter((r) => og(r) === k); const o = a.filter((r) => r.status !== 'done');
+    const ov = o.filter((r) => r.dueDate && r.dueDate < t);
+    const so = o.filter((r) => r.dueDate && r.dueDate >= t && daysBetween(t, r.dueDate) <= SOON_DAYS);
+    const dn = a.filter((r) => r.status === 'done');
+    return `<div class="summary og-${k}">
+      <div class="s-head"><b>${ORIGIN[k]}</b><span>전체 ${a.length}건</span></div>
+      <div class="s-grid">
+        <button class="s-cell" data-act="quick" data-q="open" data-o="${k}"><span class="v">${o.length}</span><span class="k">진행 중</span></button>
+        <button class="s-cell ${ov.length ? 'alert' : ''}" data-act="quick" data-q="over" data-o="${k}"><span class="v">${ov.length}</span><span class="k">납기 지남</span></button>
+        <button class="s-cell ${so.length ? 'warn' : ''}" data-act="quick" data-q="soon" data-o="${k}"><span class="v">${so.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></button>
+        <button class="s-cell" data-act="quick" data-q="done" data-o="${k}"><span class="v">${dn.length}</span><span class="k">완료</span></button>
+      </div>
+    </div>`;
+  };
   // 대상자별: 전체 건수와 진행 중 건수
   const group = (list, key) => { const m = new Map(); list.forEach((r) => { const k = r[key] || '미입력'; m.set(k, (m.get(k) || 0) + 1); }); return m; };
-  const chAll = group(active(), 'channel'); const chOpen = group(open, 'channel');
-  const byChannel = [...chAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => ({ label: k, n, extra: [{ v: chOpen.get(k) || 0 }] }));
+  const countTargets = (list) => { const m = new Map(); list.forEach((r) => (r.targets.length ? r.targets : ['미입력']).forEach((k) => m.set(k, (m.get(k) || 0) + 1))); return m; };
+  const chAll = countTargets(active()); const chOpen = countTargets(open);
+  const byChannel = [...chAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, n]) => ({ label: k, n, extra: [{ v: chOpen.get(k) || 0 }] }));
   // 담당별: 진행 중 건수와 납기 지난 건수
   const owOpen = group(open, 'owner'); const owOver = group(over, 'owner');
   const byOwner = [...owOpen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k === '미입력' ? '미정' : k, n, extra: [{ v: owOver.get(k) || 0, cls: owOver.get(k) ? 'bad' : 'zero' }] }));
@@ -468,22 +500,10 @@ function renderOverview(view) {
   const hasCat = (S.settings.categories || []).length > 0 || active().some((r) => r.category);
   const catAll = group(active(), 'category'); const catOpen = group(open, 'category');
   const byCat = [...catAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k === '미입력' ? '미분류' : k, n, extra: [{ v: catOpen.get(k) || 0 }] }));
-  // 월별 추이: 최근 6개월의 접수(소통일 기준)와 완료(완료일 기준)
-  const months = [];
-  for (let i = 5; i >= 0; i--) { const m = new Date(d.getFullYear(), d.getMonth() - i, 1); months.push(`${m.getFullYear()}-${pad(m.getMonth() + 1)}`); }
-  const byMonth = months.map((m) => ({ label: `${Number(m.slice(5))}월`, n: all.filter((r) => (r.date || '').startsWith(m)).length, extra: [{ v: all.filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(m)).length }] }));
-
   view.innerHTML = `
     ${demoBar()}
-    <div class="summary">
-      <div class="s-head"><b>현황</b><span>${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 기준</span></div>
-      <div class="s-grid">
-        <button class="s-cell" data-act="quick" data-q="open"><span class="v">${open.length}</span><span class="k">진행 중</span></button>
-        <button class="s-cell ${over.length ? 'alert' : ''}" data-act="quick" data-q="over"><span class="v">${over.length}</span><span class="k">납기 지남</span></button>
-        <button class="s-cell ${soon.length ? 'warn' : ''}" data-act="quick" data-q="soon"><span class="v">${soon.length}</span><span class="k">${SOON_DAYS}일 내 납기</span></button>
-        <button class="s-cell" data-act="quick" data-q="donemonth"><span class="v">${doneMonth.length}</span><span class="k">이달 완료</span></button>
-      </div>
-    </div>
+    <div class="ov-date">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 기준 현황</div>
+    <div class="og-panels">${originPanel('in')}${originPanel('out')}</div>
     <div class="kpis">
       <div class="kpi"><span class="k">전체 기록</span><span class="v">${active().length}<small>건</small></span></div>
       <div class="kpi"><span class="k">완료율</span><span class="v">${active().length ? Math.round((active().filter((r) => r.status === 'done').length / active().length) * 100) : 0}<small>%</small></span></div>
@@ -493,8 +513,6 @@ function renderOverview(view) {
     ${over.length ? `<section class="sec alert"><div class="sec-head"><h3>납기가 지난 기록</h3><span class="cnt">${over.length}건</span></div>${listBlock(over, '', '')}</section>` : ''}
     <div class="stat-grid">
       <section class="sec"><div class="sec-head"><h3>상태별</h3><span class="cnt">보관 제외</span></div>${statTable(['상태', '건수'], byStatus, '')}</section>
-      <section class="sec"><div class="sec-head"><h3>구분별</h3></div>${statTable(['구분', '전체', '진행 중'], byOrigin, '')}</section>
-      <section class="sec"><div class="sec-head"><h3>월별 추이</h3><span class="cnt">최근 6개월</span></div>${statTable(['월', '접수', '완료'], byMonth, '')}</section>
       <section class="sec"><div class="sec-head"><h3>대상자별</h3></div>${statTable(['대상자', '전체', '진행 중'], byChannel, '아직 기록이 없습니다.')}</section>
       <section class="sec"><div class="sec-head"><h3>F/up 담당별</h3><span class="cnt">진행 중인 기록</span></div>${statTable(['담당', '진행 중', '납기 지남'], byOwner, '진행 중인 기록이 없습니다.')}</section>
       ${hasCat ? `<section class="sec"><div class="sec-head"><h3>카테고리별</h3></div>${statTable(['카테고리', '전체', '진행 중'], byCat, '아직 기록이 없습니다.')}</section>` : ''}
@@ -575,8 +593,8 @@ function renderRecords(view, selId, keepToolbar) {
   const pc = pcMQ.matches;
   const cats = S.settings.categories || [];
   const active0 = document.activeElement;
-  const focusId = active0 && ['fuText', 'fuDate'].includes(active0.id) ? active0.id : '';
-  const caret = focusId === 'fuText' ? [active0.selectionStart, active0.selectionEnd] : null;
+  const focusId = active0 && ['fuText', 'fuDate', 'fuPeopleEtc', 'noteText'].includes(active0.id) ? active0.id : '';
+  const caret = ['fuText', 'fuPeopleEtc', 'noteText'].includes(focusId) ? [active0.selectionStart, active0.selectionEnd] : null;
   const listHTML = `
     ${f.quick ? `<div class="filter-sum">바로 보기: <b>${QUICK_LABEL[f.quick]}</b> ${list.length}건<button data-act="clearQuick">해제</button></div>` : ''}
     ${listBlock(list, selId, '조건에 맞는 기록이 없습니다.')}`;
@@ -626,9 +644,10 @@ function renderRecords(view, selId, keepToolbar) {
   }
 }
 
+const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), target: '', people: S.me && S.me.name ? [S.me.name.trim()] : [], etc: '', note: null });
 function renderDetail(el, r, wide) {
   // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
-  const draft = S.draft.id === r.id ? S.draft : { text: '', date: today() };
+  const draft = S.draft.id === r.id ? S.draft : newDraft(r);
   const histOpen = S.histOpen === r.id;
   const scroll = el.scrollTop;
   const due = dueInfo(r);
@@ -640,7 +659,7 @@ function renderDetail(el, r, wide) {
     ${isAdmin() ? `<button class="btn danger ${wide ? 'sm' : ''}" data-act="delete" data-id="${r.id}">삭제</button>` : ''}`;
   const info = `<div class="info-box">
       ${wide ? `<div class="info-row"><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
-      <div class="info-row"><span class="k">대상자</span><span class="v">${esc(r.channel) || '<span style="color:var(--text-4)">미입력</span>'}</span></div>` : ''}
+      <div class="info-row"><span class="k">대상자</span><span class="v tgs">${targetCells(r) || '<span style="color:var(--text-4)">미입력</span>'}</span></div>` : ''}
       <div class="info-row"><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
       <div class="info-row"><span class="k">납기일</span><span class="v">${r.dueDate ? `${fullDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-4)">없음</span>'}</span></div>
       <div class="info-row"><span class="k">F/up 담당</span><span class="v">${esc(r.owner) || '<span style="color:var(--text-4)">미정</span>'}</span></div>
@@ -648,14 +667,32 @@ function renderDetail(el, r, wide) {
       ${r.category && wide ? `<div class="info-row"><span class="k">카테고리</span><span class="v">${esc(r.category)}</span></div>` : ''}
       ${r.completedAt ? `<div class="info-row"><span class="k">완료일</span><span class="v">${fullDate(r.completedAt)}</span></div>` : ''}
     </div>`;
+  const covered = coveredSet(r);
+  const pending = r.targets.filter((t) => !covered.has(t));
+  const fuTargets = [...pending, ...r.targets.filter((t) => covered.has(t))];
+  const draftTarget = fuTargets.includes(draft.target) ? draft.target : (pending[0] || '');
+  const memberNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+  const fuPeople = (x) => (Array.isArray(x.people) && x.people.length ? x.people.join(', ') : (x.byName || nameOf(x.by)));
   const fuBlock = `<div class="card">
+      ${r.targets.length ? `<div class="tg-line"><span class="k">소통 대상 ${r.targets.length - pending.length}/${r.targets.length}</span><span class="tgs">${targetCells(r)}</span></div>` : ''}
       ${editable ? `<div class="fu-form">
-        <div class="fu-line"><input class="input" type="date" id="fuDate" value="${esc(draft.date)}" aria-label="F/up 날짜"></div>
-        <textarea class="input" id="fuText" placeholder="진행한 내용을 적어 주세요" aria-label="F/up 내용">${esc(draft.text)}</textarea>
-        <button class="btn primary" data-act="addFu" data-id="${r.id}">추가</button>
+        <div class="fu-line">
+          <input class="input" type="date" id="fuDate" value="${esc(draft.date)}" aria-label="소통 날짜">
+          ${r.targets.length ? `<select class="input" id="fuTarget" aria-label="소통 대상">${fuTargets.map((t) => `<option value="${esc(t)}" ${t === draftTarget ? 'selected' : ''}>${esc(t)}${covered.has(t) ? ' (소통함)' : ''}</option>`).join('')}</select>` : ''}
+        </div>
+        <div class="fu-people"><span class="lbl">소통한 인원</span>
+          <div class="chips">${memberNames.map((n) => `<button type="button" class="chip sub ${draft.people.includes(n) ? 'on' : ''}" data-act="fuPerson" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+          <input class="input" id="fuPeopleEtc" value="${esc(draft.etc)}" placeholder="기타 인원 직접 입력 (여러 명은 쉼표로 구분)" maxlength="200" aria-label="기타 소통 인원">
+        </div>
+        <textarea class="input" id="fuText" placeholder="소통 내용을 적어 주세요" aria-label="소통 내용">${esc(draft.text)}</textarea>
+        <button class="btn primary" data-act="addFu" data-id="${r.id}">F/up 추가</button>
       </div>` : ''}
-      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b><span>${esc(x.byName || nameOf(x.by))}</span>${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
+      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b>${x.target ? `<span class="tg ok">${esc(x.target)}</span>` : ''}${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-who">소통한 인원: ${esc(fuPeople(x))}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
     </div>`;
+  const noteVal = draft.note !== null && draft.note !== undefined ? draft.note : (r.note || '');
+  const noteBlock = editable
+    ? `<div class="eyebrow">비고</div><div class="card"><textarea class="input" id="noteText" placeholder="소통 외에 참고할 내용이 있으면 적어 주세요" maxlength="5000" aria-label="비고" style="min-height:64px">${esc(noteVal)}</textarea><button class="btn sm" data-act="saveNote" data-id="${r.id}" style="margin-top:8px">비고 저장</button></div>`
+    : (r.note ? `<div class="eyebrow">비고</div><div class="card"><div class="body-text">${esc(r.note)}</div></div>` : '');
   const hist = `<div class="card"><details class="hist" ${histOpen ? 'open' : ''}><summary>변경 이력</summary><ul class="hist-list" id="histList"><li>불러오는 중</li></ul></details></div>`;
   const foot = `<div class="d-foot">등록 ${esc(nameOf(r.createdBy))} · ${stamp(r.createdAt)}${wide ? ' / ' : '<br>'}최종 수정 ${esc(nameOf(r.updatedBy))} · ${stamp(r.updatedAt)}</div>`;
 
@@ -664,7 +701,7 @@ function renderDetail(el, r, wide) {
       <div class="w-head">${statusSeg}${r.archived ? '<span class="tag">보관됨</span>' : ''}<span class="sp"></span>${actions}<button class="btn sm" data-go="#/records">접기</button></div>
       <div class="w-grid">
         <div><div class="eyebrow">내용</div><div class="card"><div class="body-text">${r.content ? esc(r.content) : '<span style="color:var(--text-4)">상세 내용이 없습니다.</span>'}</div></div>${info}${hist}${foot}</div>
-        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}</div>
+        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}${noteBlock}</div>
       </div></div>`;
   } else {
     el.innerHTML = `
@@ -679,7 +716,7 @@ function renderDetail(el, r, wide) {
       ${info}
       ${r.content ? `<div class="eyebrow">내용</div><div class="card"><div class="body-text">${esc(r.content)}</div></div>` : ''}
       <div class="eyebrow">F/UP 내역 · ${fus.length}건</div>
-      ${fuBlock}
+      ${fuBlock}${noteBlock}
       <div class="btn-row" style="margin:4px 0 13px">${actions}</div>
       ${hist}${foot}
     </div>`;
@@ -704,21 +741,21 @@ function renderForm(view, rec) {
   view.dataset.view = 'form';
   if (!canEdit()) { view.innerHTML = '<div class="empty">열람자는 기록을 작성할 수 없습니다.</div>'; return; }
   if (location.hash.startsWith('#/edit') && !rec) { view.innerHTML = '<div class="empty">기록을 찾을 수 없습니다.</div>'; return; }
-  const r = rec || { date: today(), channel: '', title: '', content: '', category: '', priority: 'normal', status: 'received', dueDate: '', owner: '' };
+  const r = rec || { date: today(), channel: '', title: '', content: '', category: '', priority: 'normal', status: 'progress', dueDate: '', owner: '' };
   const cats = S.settings.categories || [];
   const catList = r.category && !cats.includes(r.category) ? [...cats, r.category] : cats;
-  const etc = !!r.channel && !TARGETS.includes(r.channel);
+  const rTargets = rec ? rec.targets : [];
+  const etcTargets = rTargets.filter((x) => !TARGET_ALL.includes(x));
   const ownerNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const ownerEtc = !!r.owner && !ownerNames.includes(r.owner);
   view.innerHTML = `
     <form id="recForm" class="form-wrap" autocomplete="off">
       ${demoBar()}
-      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">소통 요청은 상대 쪽에서 요청한 건이고, 소통 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
+      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
-      <div class="field"><span class="lbl">대상자</span>
-        <div class="chips" id="targetChips">${TARGETS.map((t) => `<button type="button" class="chip ${r.channel === t ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="${t}">${t}</button>`).join('')}<button type="button" class="chip ${etc ? 'on' : ''}" data-act="pickChoice" data-name="channel" data-v="__etc">기타</button></div>
-        <input class="input" id="f-channel-etc" value="${esc(etc ? (r.channel === '기타' ? '' : r.channel) : '')}" placeholder="대상자를 직접 입력해 주세요" maxlength="200" style="margin-top:8px" ${etc ? '' : 'hidden'}>
-        <input type="hidden" name="channel" value="${esc(etc ? '__etc' : r.channel)}">
+      <div class="field"><span class="lbl">대상자 <small>여러 명 선택 가능</small></span>
+        ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = `${g.site} ${x}`; return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
+        <div class="tg-group"><span class="site">기타</span><input class="input" id="f-target-etc" value="${esc(etcTargets.join(', '))}" placeholder="직접 입력 (여러 명은 쉼표로 구분)" maxlength="150"></div>
       </div>
       <div class="field"><label for="f-title">요지 <span class="req">*</span></label><input class="input" id="f-title" name="title" value="${esc(r.title)}" placeholder="한 줄로 요약해 주세요" maxlength="200" required></div>
       <div class="field"><label for="f-content">상세 내용</label><textarea class="input" id="f-content" name="content" placeholder="전달받은 내용, 요청 사항 등을 적어 주세요" maxlength="20000">${esc(r.content)}</textarea></div>
@@ -738,7 +775,6 @@ function renderForm(view, rec) {
       </div>
       <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
       <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
-      ${!rec ? `<div class="field"><label for="f-fu">첫 F/up 내용 (선택)</label><textarea class="input" id="f-fu" name="firstFu" style="min-height:76px" placeholder="이미 진행한 조치가 있다면 적어 주세요" maxlength="5000"></textarea></div>` : ''}
       <div class="form-actions"><div class="btn-row">
         <button type="button" class="btn" data-act="cancelForm">취소</button>
         <button type="submit" class="btn primary grow" id="saveBtn">${rec ? '수정 저장' : '저장'}</button>
@@ -751,15 +787,16 @@ const FIELD_LABEL = { date: '소통일', channel: '대상자', title: '요지', 
 async function saveForm(rec) {
   const fd = new FormData($('#recForm'));
   const v = Object.fromEntries([...fd.entries()].map(([k, x]) => [k, String(x).trim()]));
-  if (v.channel === '__etc') v.channel = ($('#f-channel-etc').value || '').trim() || '기타';
+  const targets = [...new Set([...[...document.querySelectorAll('#recForm [data-act=pickTarget].on')].map((b) => b.dataset.v), ...splitNames($('#f-target-etc').value)])].slice(0, 30);
+  v.channel = targets.join(', ').slice(0, 200);
   if (v.owner === '__etc') v.owner = ($('#f-owner-etc').value || '').trim();
   if (!v.date || !v.title) { toast('소통일과 요지는 꼭 적어 주세요.', true); return; }
   const data = {
     date: v.date, channel: v.channel, title: v.title, content: v.content, category: v.category,
-    priority: v.priority || 'normal', status: v.status || 'received', dueDate: v.dueDate, owner: v.owner,
+    priority: v.priority || 'normal', status: v.status || 'progress', dueDate: v.dueDate, owner: v.owner,
   };
   const origin = v.origin === 'out' ? 'out' : 'in';
-  // 구분 값은 필요한 경우에만 저장합니다(소통 요청인 새 기록에는 넣지 않음).
+  // 구분 값은 필요한 경우에만 저장합니다(조합 요청인 새 기록에는 넣지 않음).
   if (rec ? og(rec) !== origin || rec.origin : origin === 'out') data.origin = origin;
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
@@ -827,19 +864,29 @@ function renderSettings(view) {
         <div class="hint">지금까지 누적된 전체 기록으로 파일 두 개를 만듭니다. HTML은 인터넷이 막힌 PC에서도 열리는 회의 화면용이고, 엑셀은 미해결과 해결을 시트로 나누어 정리합니다. 만든 뒤에 메일로 보내거나 기기에 저장할 수 있습니다.</div>
       </div>
 
+      ${!isAdmin() ? `
+      <div class="eyebrow">사용자 명단</div>
+      <div class="card">
+        <div class="mem-row">
+          <div class="who"><b>${esc(me.name || me.email.split('@')[0])} (나)</b><span>${esc(me.email)}</span><span>${esc((members.find((m) => m.email === me.email) || me).mail || '')}</span></div>
+          <button class="btn sm" data-act="editMember" data-email="${esc(me.email)}">수정</button>
+        </div>
+        <div class="hint">본인의 회사 메일만 고칠 수 있습니다. 이름과 구글 메일은 관리자가 수정합니다.</div>
+      </div>` : ''}
       ${isAdmin() ? `
       <div class="eyebrow">사용자 명단 · 관리자</div>
       <div class="card">
-        <div class="hint" style="margin:0 0 6px">명단에 있는 Google 계정만 로그인할 수 있습니다. 관리자는 명단과 카테고리를 관리하고, 편집자는 기록을 작성·수정하며, 열람자는 보기만 할 수 있습니다. "메일" 단추로 회원마다 회사 메일을 등록해 두면, 회의 자료를 보낼 때 회사 메일과 로그인 메일 중에서 고를 수 있습니다.</div>
+        <div class="hint" style="margin:0 0 6px">명단에 있는 Google 계정만 로그인할 수 있습니다. 관리자는 명단과 카테고리를 관리하고, 편집자는 기록을 작성·수정하며, 열람자는 보기만 할 수 있습니다. 각 줄에는 이름, 구글 메일, 회사 메일 순서로 표시됩니다. "수정" 단추로 세 가지를 모두 고칠 수 있습니다.</div>
         ${members.map((m) => `<div class="mem-row">
-          <div class="who"><b>${esc(m.name || m.email.split('@')[0])}${m.email === me.email ? ' (나)' : ''}</b><span>${esc(m.email)}${m.mail ? ` · 회사 메일 ${esc(m.mail)}` : ''}</span></div>
-          <button class="btn sm" data-act="editMail" data-email="${esc(m.email)}" title="회의 자료를 받을 회사 메일 주소">메일</button>
+          <div class="who"><b>${esc(m.name || m.email.split('@')[0])}${m.email === me.email ? ' (나)' : ''}</b><span>${esc(m.email)}</span><span>${esc(m.mail || '')}</span></div>
+          <button class="btn sm" data-act="editMember" data-email="${esc(m.email)}">수정</button>
           <select class="input" data-act-change="role" data-email="${esc(m.email)}" ${m.email === me.email ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${m.email === me.email ? '<span style="width:32px"></span>' : `<button class="x-btn" data-act="delMember" data-email="${esc(m.email)}" title="명단에서 삭제">×</button>`}
         </div>`).join('')}
         <form class="add-grid" id="memForm" autocomplete="off">
           <input class="input" name="email" type="email" placeholder="Google 계정 이메일" required>
           <input class="input" name="name" placeholder="이름" maxlength="40" required>
+          <input class="input" name="mail" type="email" placeholder="회사 메일 (선택)" maxlength="120">
           <select class="input" name="role"><option value="editor">편집자</option><option value="viewer">열람자</option><option value="admin">관리자</option></select>
           <button class="btn primary" type="submit">추가</button>
         </form>
@@ -873,7 +920,9 @@ function renderSettings(view) {
     const name = String(fd.get('name')).trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('이메일 주소를 확인해 주세요.', true); return; }
     if (S.members.some((m) => m.email === email)) { toast('이미 명단에 있는 계정입니다.', true); return; }
-    try { await S.db.setMember(email, { name, role: String(fd.get('role')) }); const f2 = $('#memForm'); if (f2) f2.reset(); toast(`${name} 님을 명단에 추가했습니다.`); } catch (err) { toast(saveErrorText(err), true); }
+    const mail = String(fd.get('mail') || '').trim();
+    if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { toast('회사 메일 주소를 확인해 주세요.', true); return; }
+    try { await S.db.setMember(email, { name, role: String(fd.get('role')), mail }); const f2 = $('#memForm'); if (f2) f2.reset(); toast(`${name} 님을 명단에 추가했습니다.`); } catch (err) { toast(saveErrorText(err), true); }
   });
   const cf = $('#catForm');
   if (cf) cf.addEventListener('submit', async (e) => {
@@ -907,9 +956,10 @@ const actions = {
   quick(el) {
     const q = el.dataset.q;
     if (q === 'alert' && !overdueRecs().length && !soonRecs().length) { toast('납기가 지났거나 임박한 기록이 없습니다.'); return; }
-    Object.assign(S.filters, { quick: '', status: 'open', cat: '', q: '', archived: false });
+    Object.assign(S.filters, { quick: '', status: 'open', cat: '', origin: el.dataset.o || '', q: '', archived: false });
     if (q === 'over' || q === 'soon' || q === 'alert') Object.assign(S.filters, { quick: q, sort: 'due' });
     if (q === 'donemonth') Object.assign(S.filters, { quick: q, status: 'all' });
+    if (q === 'done') Object.assign(S.filters, { status: 'done', sort: 'date' });
     if (q === 'all') Object.assign(S.filters, { status: 'all', sort: 'date' });
     location.hash = '#/records';
     route(true);
@@ -930,6 +980,7 @@ const actions = {
     etcBox.hidden = off || el.dataset.v !== '__etc';
     if (!etcBox.hidden) etcBox.focus();
   },
+  pickTarget(el) { el.classList.toggle('on'); },
   pickCat(el) { $('#recForm [name=category]').value = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); },
   pickSeg(el) { $(`#recForm [name=${el.dataset.name}]`).value = el.dataset.v; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); },
   dueQuick(el) { const n = Number(el.dataset.v); $('#f-due').value = n ? addDays(today(), n) : ''; },
@@ -942,20 +993,44 @@ const actions = {
       S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status].label} → ${STATUS[v].label}`).catch(() => {});
     } catch (e) { toast(saveErrorText(e), true); }
   },
+  fuPerson(el) { el.classList.toggle('on'); syncDraft(); },
   async addFu(el) {
     const r = S.records.find((x) => x.id === el.dataset.id);
-    const text = $('#fuText').value.trim(); const date = $('#fuDate').value || today();
-    if (!text) { toast('F/up 내용을 적어 주세요.', true); return; }
-    const entry = { id: uid(), date, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
-    const patch = { followups: [...(r.followups || []), entry] };
-    if (r.status === 'received') patch.status = 'progress';
+    syncDraft();
+    const d = { ...S.draft };
+    const text = d.text.trim(); const date = d.date || today();
+    const people = [...new Set([...d.people, ...splitNames(d.etc)])].slice(0, 20);
+    const target = r.targets.length ? d.target : '';
+    if (r.targets.length && !r.targets.includes(target)) { toast('소통 대상을 선택해 주세요.', true); return; }
+    if (!people.length) { toast('소통한 인원을 선택하거나 적어 주세요.', true); return; }
+    if (!text) { toast('소통 내용을 적어 주세요.', true); return; }
+    const entry = { id: uid(), date, target, people, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
+    const followups = [...(r.followups || []), entry];
+    const patch = { followups };
+    // 대상자 전원과 소통을 마치면 완료로 바꿉니다.
+    const finish = r.status !== 'done' && allCovered(r, followups);
+    if (finish) Object.assign(patch, { status: 'done', completedAt: today() });
     el.disabled = true;
     try {
-      $('#fuText').value = ''; S.draft = { id: '', text: '', date: '' };
+      S.draft = { ...newDraft(r), note: d.note };
       await S.db.updateRecord(r.id, patch);
-      S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}): ${text.slice(0, 80)}`).catch(() => {});
-      toast('F/up을 추가했습니다.');
-    } catch (e) { S.draft = { id: r.id, text, date }; const t = $('#fuText'); if (t) t.value = text; toast(saveErrorText(e), true); }
+      S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}${target ? `, ${target}` : ''}): ${text.slice(0, 80)}`).catch(() => {});
+      if (finish) S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status]?.label || ''} → 완료 (대상자 전원 소통)`).catch(() => {});
+      toast(finish ? '대상자 전원과 소통하여 완료로 바꿨습니다.' : 'F/up을 추가했습니다.');
+    } catch (e) { S.draft = d; route(true); toast(saveErrorText(e), true); }
+    if (el.isConnected) el.disabled = false;
+  },
+  async saveNote(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id); if (!r) return;
+    const note = ($('#noteText').value || '').trim().slice(0, 5000);
+    if (note === (r.note || '')) { toast('바뀐 내용이 없습니다.'); return; }
+    el.disabled = true;
+    try {
+      await S.db.updateRecord(r.id, { note });
+      if (S.draft.id === r.id) S.draft.note = null;
+      S.db.addLog(r.id, 'update', '수정: 비고').catch(() => {});
+      toast('비고를 저장했습니다.');
+    } catch (e) { toast(saveErrorText(e), true); }
     if (el.isConnected) el.disabled = false;
   },
   async delFu(el) {
@@ -1006,23 +1081,44 @@ const actions = {
   export() { exportPack(); },
   closeModal() { closeModal(); },
   packSave(el) { if (S.pack) saveFile(S.pack[el.dataset.k]); },
-  editMail(el) {
-    const m = S.members.find((x) => x.email === el.dataset.email); if (!m) return;
+  editMember(el) {
+    const m = S.members.find((x) => x.email === el.dataset.email) || (el.dataset.email === S.me.email ? S.me : null); if (!m) return;
+    const admin = isAdmin(); const self = m.email === S.me.email;
     showModal(`
-      <h3>회사 메일 주소</h3>
-      <p class="modal-sub">${esc(m.name || m.email)} 님이 회의 자료를 받을 회사 메일 주소입니다. 등록해 두면 보낼 때 회사 메일과 로그인 메일(${esc(m.email)}) 중에서 고를 수 있습니다.</p>
-      <form id="mailForm" autocomplete="off">
-        <input class="input" name="mail" type="email" maxlength="120" placeholder="예: 이름@회사.com" value="${esc(m.mail || '')}">
-        <button class="btn primary" type="submit" style="width:100%;margin-top:12px">저장</button>
+      <h3>${admin ? '회원 정보 수정' : '회사 메일 수정'}</h3>
+      <form id="memEditForm" autocomplete="off">
+        <div class="field"><label>이름</label><input class="input" name="name" maxlength="40" value="${esc(m.name || '')}" ${admin ? 'required' : 'disabled'}></div>
+        <div class="field"><label>구글 메일 (로그인 계정)</label><input class="input" name="email" type="email" value="${esc(m.email)}" ${admin && !self ? 'required' : 'disabled'}>
+          ${admin && self ? '<div class="hint" style="margin-top:6px">본인의 구글 메일은 바꿀 수 없습니다. 관리자가 한 명도 남지 않는 상황을 막기 위한 제한입니다.</div>' : ''}
+          ${admin && !self ? '<div class="hint" style="margin-top:6px">구글 메일을 바꾸면 이전 계정은 더 이상 로그인할 수 없고, 새 계정으로 로그인해야 합니다.</div>' : ''}</div>
+        <div class="field"><label>회사 메일 (선택)</label><input class="input" name="mail" type="email" maxlength="120" placeholder="예: 이름@회사.com" value="${esc(m.mail || '')}"></div>
+        <button class="btn primary" type="submit" style="width:100%;margin-top:4px">저장</button>
       </form>
       <button class="btn" style="width:100%;margin-top:8px" data-act="closeModal">닫기</button>`);
-    const f = $('#mailForm'); f.mail.focus();
+    const f = $('#memEditForm');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const okMail = (x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
       const mail = f.mail.value.trim();
-      if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) { toast('메일 주소를 확인해 주세요.', true); return; }
-      try { await S.db.setMember(m.email, { name: m.name || '', role: m.role, mail }); closeModal(); toast('회사 메일 주소를 저장했습니다.'); }
-      catch (err) { toast(err && err.code === 'permission-denied' ? '저장하지 못했습니다. 보안 규칙을 새 버전으로 게시했는지 확인해 주세요.' : saveErrorText(err), true); }
+      if (mail && !okMail(mail)) { toast('회사 메일 주소를 확인해 주세요.', true); return; }
+      const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+      try {
+        if (!admin) {
+          await S.db.setMyMail(m.email, mail);
+        } else {
+          const name = f.name.value.trim(); const email = self ? m.email : f.email.value.trim().toLowerCase();
+          if (!name) { toast('이름을 적어 주세요.', true); btn.disabled = false; return; }
+          if (!okMail(email)) { toast('구글 메일 주소를 확인해 주세요.', true); btn.disabled = false; return; }
+          if (email !== m.email && S.members.some((x) => x.email === email)) { toast('이미 명단에 있는 계정입니다.', true); btn.disabled = false; return; }
+          // 구글 메일이 바뀌면 새 계정을 먼저 등록한 뒤에 이전 계정을 지웁니다.
+          await S.db.setMember(email, { name, role: m.role, mail });
+          if (email !== m.email) await S.db.deleteMember(m.email);
+        }
+        closeModal(); toast('저장했습니다.');
+      } catch (err) {
+        btn.disabled = false;
+        toast(err && err.code === 'permission-denied' ? '저장하지 못했습니다. 보안 규칙을 새 버전으로 게시했는지 확인해 주세요.' : saveErrorText(err), true);
+      }
     });
   },
   async packMail(el) {
@@ -1093,10 +1189,20 @@ document.addEventListener('change', (e) => {
   if (el && changeActions[el.dataset.actChange]) changeActions[el.dataset.actChange](el);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'fuText' || e.target.id === 'fuDate') {
-    S.draft = { id: parseRoute().id, text: $('#fuText')?.value || '', date: $('#fuDate')?.value || today() };
-  }
+  if (['fuText', 'fuDate', 'fuPeopleEtc', 'noteText', 'fuTarget'].includes(e.target.id)) syncDraft();
 });
+document.addEventListener('change', (e) => { if (e.target.id === 'fuTarget' || e.target.id === 'fuDate') syncDraft(); });
+// 작성 중인 F/up과 비고를 기억해 두어, 다른 사람의 수정으로 화면이 다시 그려져도 내용이 사라지지 않게 합니다.
+function syncDraft() {
+  const id = parseRoute().id; if (!id || !$('#fuText')) return;
+  const r = S.records.find((x) => x.id === id);
+  const noteEl = $('#noteText');
+  S.draft = {
+    id, text: $('#fuText').value, date: $('#fuDate')?.value || today(), target: $('#fuTarget')?.value || '',
+    people: [...document.querySelectorAll('[data-act=fuPerson].on')].map((b) => b.dataset.v), etc: $('#fuPeopleEtc')?.value || '',
+    note: noteEl && r && noteEl.value !== (r.note || '') ? noteEl.value : null,
+  };
+}
 window.addEventListener('hashchange', () => route());
 pcMQ.addEventListener('change', () => route(true));
 document.addEventListener('fullscreenchange', () => {
@@ -1268,7 +1374,7 @@ function startData() {
     S.sync = 'error'; updateChrome();
   };
   S.db.subRecords((recs, meta) => {
-    S.records = recs.map((r) => ({ followups: [], ...r }));
+    S.records = recs.map(normRec);
     S.sync = meta.pending ? 'pending' : meta.fromCache ? (navigator.onLine ? 'connecting' : 'offline') : 'ok';
     S.loaded = true;
     route(true);

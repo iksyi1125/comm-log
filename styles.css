@@ -312,7 +312,7 @@ html, body, .page{ overscroll-behavior-y:contain; }
 /* ── 태블릿 ───────────────────────────────────── */
 @media (min-width:640px){
   .item, .list-head{ grid-template-columns:minmax(0,1fr) 90px 110px; }
-  .add-grid{ grid-template-columns:1.4fr 1fr 110px auto; align-items:center; }
+  .add-grid{ grid-template-columns:1.3fr .8fr 1.2fr 100px auto; align-items:center; }
   .fu-form{ grid-template-columns:150px 1fr auto; align-items:start; }
   .fu-form .fu-line{ display:contents; }
 }
@@ -406,3 +406,42 @@ html, body, .page{ overscroll-behavior-y:contain; }
 
 /* 구분: 우리 안건 표시 */
 .tag.og{ background:#fff; color:var(--accent-text); border:1px solid var(--accent); padding:1px 7px; }
+
+/* 구분별 현황 */
+.ov-date{ font-size:12px; font-weight:700; color:var(--text-3); margin:0 0 8px; }
+.og-panels{ display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:13px; }
+.og-panels .summary{ margin-bottom:0; }
+.summary.og-out{ background:#fff; color:var(--ink); border:1px solid var(--ink); }
+.summary.og-out .s-head span{ color:var(--text-3); }
+.summary.og-out .s-cell{ background:var(--tint-2); color:var(--ink); }
+.summary.og-out .s-cell .k{ color:var(--text-2); }
+@media (min-width:1024px){ .og-panels{ grid-template-columns:1fr 1fr; gap:14px; } }
+
+/* 대상자 */
+.tg{ display:inline-block; font-size:12px; font-weight:700; color:var(--text-2); border:1px solid var(--line); background:#fff; border-radius:var(--r-sm); padding:1px 6px; margin:1px 4px 1px 0; white-space:nowrap; }
+.tg.ok{ color:var(--ok-text); background:var(--ok-bg); border-color:transparent; }
+td.tgs .tg{ display:table; margin:2px 0; }
+.tg-line{ display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--line-soft); }
+.tg-line .k{ font-size:12px; font-weight:800; color:var(--text-3); white-space:nowrap; }
+.tg-group{ display:flex; align-items:flex-start; gap:10px; margin-top:8px; }
+.tg-group .site{ flex:none; width:34px; padding-top:9px; font-size:12.5px; font-weight:800; color:var(--accent-text); }
+.tg-group .chips, .tg-group .input{ flex:1; min-width:0; }
+.field .lbl small{ font-weight:600; color:var(--text-4); margin-left:6px; }
+
+/* F/up 작성: 소통 대상, 소통한 인원 */
+.fu-form .fu-line select{ flex:1.3; min-width:0; }
+.fu-people{ display:grid; gap:6px; }
+.fu-people .lbl{ font-size:12px; font-weight:800; color:var(--text-3); }
+.timeline .t-head .tg{ margin:0; }
+.timeline .t-who{ font-size:12px; color:var(--text-3); margin-top:3px; }
+
+/* 명단: 이름, 구글 메일, 회사 메일 */
+.mem-row .who span:empty{ display:block; min-height:15px; }
+.summary.og-out .s-cell.alert .v{ color:var(--danger); }
+.summary.og-out .s-cell.warn .v{ color:var(--hot); }
+@media (min-width:1024px){ .summary.og-out .s-cell:hover{ background:var(--tint); } }
+@media (min-width:768px){
+  .fu-form, .detail.wide .fu-form{ grid-template-columns:1fr; }
+  .fu-form .fu-line, .detail.wide .fu-form .fu-line{ display:flex; }
+  .fu-form > .btn{ justify-self:start; min-width:140px; }
+}
