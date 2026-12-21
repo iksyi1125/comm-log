@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.2';
+const APP_VERSION = '2026.12.22.3';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -744,7 +744,7 @@ function renderRecords(view, selId, keepToolbar) {
   }
 }
 
-const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), targets: [], people: S.me && S.me.name ? [S.me.name.trim()] : [], etc: '', note: null });
+const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), targets: [], people: [], etc: '', note: null });
 function renderDetail(el, r, wide) {
   // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
   const draft = S.draft.id === r.id ? S.draft : newDraft(r);
