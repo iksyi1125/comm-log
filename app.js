@@ -1,7 +1,7 @@
 import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 
-const APP_VERSION = '2026.12.21.11';
+const APP_VERSION = '2026.12.21.12';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -28,9 +28,11 @@ const TARGET_ALL = TARGET_GROUPS.flatMap((g) => g.roles.map((x) => targetName(g.
 const LEGACY_TARGET = { '파주 위원장': '위원장', '파주 사무국장': '사무국장', '구미 지부장': '지부장' };
 const targetsOf = (r) => splitNames(r.channel).map((x) => LEGACY_TARGET[x] || x);
 // 저장소에서 읽은 기록을 화면에서 쓰는 형태로 맞춥니다. 이전의 '접수' 상태는 '진행 중'으로 봅니다.
-const normRec = (r) => { const targets = targetsOf(r); return { ...r, followups: (r.followups || []).map((f) => (LEGACY_TARGET[f.target] ? { ...f, target: LEGACY_TARGET[f.target] } : f)), status: r.status === 'received' ? 'progress' : r.status, targets, channel: targets.join(', ') }; };
-const coveredSet = (r) => new Set((r.followups || []).map((f) => f.target).filter(Boolean));
-const allCovered = (r, fus) => { const c = new Set((fus || r.followups || []).map((f) => f.target).filter(Boolean)); return (r.targets || []).length > 0 && r.targets.every((t) => c.has(t)); };
+const normRec = (r) => { const targets = targetsOf(r); return { ...r, followups: (r.followups || []).map((f) => { const ts = fuTargetsOf(f).map((x) => LEGACY_TARGET[x] || x); return { ...f, targets: ts, target: ts.join(', ') }; }), status: r.status === 'received' ? 'progress' : r.status, targets, channel: targets.join(', ') }; };
+// F/up 한 건의 소통 대상(여러 명 가능). 한 명만 저장하던 이전 F/up은 target 값으로 읽습니다.
+const fuTargetsOf = (f) => (Array.isArray(f.targets) ? f.targets.filter(Boolean) : (f.target ? [f.target] : []));
+const coveredSet = (r) => new Set((r.followups || []).flatMap(fuTargetsOf));
+const allCovered = (r, fus) => { const c = new Set((fus || r.followups || []).flatMap(fuTargetsOf)); return (r.targets || []).length > 0 && r.targets.every((t) => c.has(t)); };
 const targetShort = (r) => (r.targets.length > 1 ? `${r.targets[0]} 외 ${r.targets.length - 1}` : (r.targets[0] || ''));
 const splitNames = (t) => [...new Set(String(t || '').split(/[,，、]+/).map((x) => x.trim()).filter(Boolean))];
 
@@ -257,7 +259,7 @@ const S = {
   loaded: false, sync: 'connecting',
   filters: { q: '', status: 'open', cat: '', origin: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
-  draft: { id: '', text: '', date: '', target: '', people: [], etc: '', note: null }, histOpen: '',
+  draft: { id: '', text: '', date: '', targets: [], people: [], etc: '', note: null }, histOpen: '',
 };
 const canEdit = () => S.me && ['admin', 'editor'].includes(S.me.role);
 const isAdmin = () => S.me && S.me.role === 'admin';
@@ -647,7 +649,7 @@ function renderRecords(view, selId, keepToolbar) {
   }
 }
 
-const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), target: '', people: S.me && S.me.name ? [S.me.name.trim()] : [], etc: '', note: null });
+const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), targets: [], people: S.me && S.me.name ? [S.me.name.trim()] : [], etc: '', note: null });
 function renderDetail(el, r, wide) {
   // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
   const draft = S.draft.id === r.id ? S.draft : newDraft(r);
@@ -673,7 +675,7 @@ function renderDetail(el, r, wide) {
   const covered = coveredSet(r);
   const pending = r.targets.filter((t) => !covered.has(t));
   const fuTargets = [...pending, ...r.targets.filter((t) => covered.has(t))];
-  const draftTarget = fuTargets.includes(draft.target) ? draft.target : (pending[0] || '');
+  const draftTargets = (draft.targets || []).filter((t) => fuTargets.includes(t));
   const memberNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const fuPeople = (x) => (Array.isArray(x.people) && x.people.length ? x.people.join(', ') : (x.byName || nameOf(x.by)));
   const fuBlock = `<div class="card">
@@ -681,8 +683,10 @@ function renderDetail(el, r, wide) {
       ${editable ? `<div class="fu-form">
         <div class="fu-line">
           <input class="input" type="date" id="fuDate" value="${esc(draft.date)}" aria-label="소통 날짜">
-          ${r.targets.length ? `<select class="input" id="fuTarget" aria-label="소통 대상">${fuTargets.map((t) => `<option value="${esc(t)}" ${t === draftTarget ? 'selected' : ''}>${esc(t)}${covered.has(t) ? ' (소통함)' : ''}</option>`).join('')}</select>` : ''}
         </div>
+        ${r.targets.length ? `<div class="fu-people"><span class="lbl">소통 대상 <small>함께 소통한 대상자는 여러 명 선택</small></span>
+          <div class="chips" id="fuTargets">${fuTargets.map((t) => `<button type="button" class="chip sub ${draftTargets.includes(t) ? 'on' : ''}" data-act="fuTargetPick" data-v="${esc(t)}">${covered.has(t) ? '✓ ' : ''}${esc(t)}</button>`).join('')}</div>
+        </div>` : ''}
         <div class="fu-people"><span class="lbl">소통한 인원</span>
           <div class="chips">${memberNames.map((n) => `<button type="button" class="chip sub ${draft.people.includes(n) ? 'on' : ''}" data-act="fuPerson" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>
           <input class="input" id="fuPeopleEtc" value="${esc(draft.etc)}" placeholder="기타 인원 직접 입력 (여러 명은 쉼표로 구분)" maxlength="200" aria-label="기타 소통 인원">
@@ -690,7 +694,7 @@ function renderDetail(el, r, wide) {
         <textarea class="input" id="fuText" placeholder="소통 내용을 적어 주세요" aria-label="소통 내용">${esc(draft.text)}</textarea>
         <button class="btn primary" data-act="addFu" data-id="${r.id}">F/up 추가</button>
       </div>` : ''}
-      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b>${x.target ? `<span class="tg ok">${esc(x.target)}</span>` : ''}${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-who">소통한 인원: ${esc(fuPeople(x))}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
+      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b>${fuTargetsOf(x).map((t) => `<span class="tg ok">${esc(t)}</span>`).join('')}${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-who">소통한 인원: ${esc(fuPeople(x))}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
     </div>`;
   const noteVal = draft.note !== null && draft.note !== undefined ? draft.note : (r.note || '');
   const noteBlock = editable
@@ -997,17 +1001,19 @@ const actions = {
     } catch (e) { toast(saveErrorText(e), true); }
   },
   fuPerson(el) { el.classList.toggle('on'); syncDraft(); },
+  fuTargetPick(el) { el.classList.toggle('on'); syncDraft(); },
   async addFu(el) {
     const r = S.records.find((x) => x.id === el.dataset.id);
     syncDraft();
     const d = { ...S.draft };
     const text = d.text.trim(); const date = d.date || today();
     const people = [...new Set([...d.people, ...splitNames(d.etc)])].slice(0, 20);
-    const target = r.targets.length ? d.target : '';
-    if (r.targets.length && !r.targets.includes(target)) { toast('소통 대상을 선택해 주세요.', true); return; }
+    const targets = (d.targets || []).filter((t) => r.targets.includes(t));
+    const target = targets.join(', ');
+    if (r.targets.length && !targets.length) { toast('소통 대상을 한 명 이상 선택해 주세요.', true); return; }
     if (!people.length) { toast('소통한 인원을 선택하거나 적어 주세요.', true); return; }
     if (!text) { toast('소통 내용을 적어 주세요.', true); return; }
-    const entry = { id: uid(), date, target, people, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
+    const entry = { id: uid(), date, targets, target, people, text: text.slice(0, 5000), by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() };
     const followups = [...(r.followups || []), entry];
     const patch = { followups };
     // 대상자 전원과 소통을 마치면 완료로 바꿉니다.
@@ -1192,16 +1198,16 @@ document.addEventListener('change', (e) => {
   if (el && changeActions[el.dataset.actChange]) changeActions[el.dataset.actChange](el);
 });
 document.addEventListener('input', (e) => {
-  if (['fuText', 'fuDate', 'fuPeopleEtc', 'noteText', 'fuTarget'].includes(e.target.id)) syncDraft();
+  if (['fuText', 'fuDate', 'fuPeopleEtc', 'noteText'].includes(e.target.id)) syncDraft();
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'fuTarget' || e.target.id === 'fuDate') syncDraft(); });
+document.addEventListener('change', (e) => { if (e.target.id === 'fuDate') syncDraft(); });
 // 작성 중인 F/up과 비고를 기억해 두어, 다른 사람의 수정으로 화면이 다시 그려져도 내용이 사라지지 않게 합니다.
 function syncDraft() {
   const id = parseRoute().id; if (!id || !$('#fuText')) return;
   const r = S.records.find((x) => x.id === id);
   const noteEl = $('#noteText');
   S.draft = {
-    id, text: $('#fuText').value, date: $('#fuDate')?.value || today(), target: $('#fuTarget')?.value || '',
+    id, text: $('#fuText').value, date: $('#fuDate')?.value || today(), targets: [...document.querySelectorAll('[data-act=fuTargetPick].on')].map((b) => b.dataset.v),
     people: [...document.querySelectorAll('[data-act=fuPerson].on')].map((b) => b.dataset.v), etc: $('#fuPeopleEtc')?.value || '',
     note: noteEl && r && noteEl.value !== (r.note || '') ? noteEl.value : null,
   };

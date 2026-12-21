@@ -7,7 +7,8 @@ const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
 const ORIGIN = { in: '조합 요청', out: '노경 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
 const tgList = (r) => (Array.isArray(r.targets) ? r.targets : (r.channel ? [r.channel] : []));
-const covered = (r) => new Set((r.followups || []).map((f) => f.target).filter(Boolean));
+const fuTg = (f) => (Array.isArray(f.targets) ? f.targets.filter(Boolean) : (f.target ? [f.target] : []));
+const covered = (r) => new Set((r.followups || []).flatMap(fuTg));
 const fuPeople = (f, nameOf) => (Array.isArray(f.people) && f.people.length ? f.people.join(', ') : (f.byName || nameOf(f.by)));
 const SOON_DAYS = 7;
 
@@ -311,7 +312,7 @@ function recHTML(r, P, nameOf) {
           ${r.completedAt ? `<div><span class="k">완료일</span><span class="v">${fullDate(r.completedAt)}</span></div>` : ''}
           <div><span class="k">등록</span><span class="v">${esc(nameOf(r.createdBy))}</span></div>
         </div></div>
-      <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div><div class="box">${fus.length ? `<ul class="tl">${fus.map((f) => `<li><div class="h"><b>${fullDate(f.date)}</b>${f.target ? `<span class="tg ok">${esc(f.target)}</span>` : ''}</div><div class="who">소통한 인원: ${esc(fuPeople(f, nameOf))}</div><div class="x">${esc(f.text)}</div></li>`).join('')}</ul>` : '<div class="empty">아직 F/up 내역이 없습니다.</div>'}</div>${r.note ? `<div class="eyebrow" style="margin-top:14px">비고</div><div class="box"><div class="text">${esc(r.note)}</div></div>` : ''}</div>
+      <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div><div class="box">${fus.length ? `<ul class="tl">${fus.map((f) => `<li><div class="h"><b>${fullDate(f.date)}</b>${fuTg(f).map((t) => `<span class="tg ok">${esc(t)}</span>`).join('')}</div><div class="who">소통한 인원: ${esc(fuPeople(f, nameOf))}</div><div class="x">${esc(f.text)}</div></li>`).join('')}</ul>` : '<div class="empty">아직 F/up 내역이 없습니다.</div>'}</div>${r.note ? `<div class="eyebrow" style="margin-top:14px">비고</div><div class="box"><div class="text">${esc(r.note)}</div></div>` : ''}</div>
     </div></details>`;
 }
 
@@ -461,7 +462,7 @@ async function buildXLSX(P, ctx) {
   const wb = new ExcelJS.Workbook();
   wb.creator = '소통기록'; wb.created = now;
 
-  const fuText = (r) => sortedFus(r, false).map((f) => `[${f.date}${f.target ? ` · ${f.target}` : ''}] ${f.text} (${fuPeople(f, nameOf)})`).join('\n');
+  const fuText = (r) => sortedFus(r, false).map((f) => `[${f.date}${fuTg(f).length ? ` · ${fuTg(f).join(', ')}` : ''}] ${f.text} (${fuPeople(f, nameOf)})`).join('\n');
   const pendingText = (r) => { const c = covered(r); return tgList(r).filter((t) => !c.has(t)).join(', '); };
   const lastFuDate = (r) => { const f = sortedFus(r, true)[0]; return f ? f.date : ''; };
   const bold = (cell, argb) => { cell.font = { ...cell.font, bold: true, color: { argb: argb || C.ink } }; };
@@ -548,7 +549,7 @@ async function buildXLSX(P, ctx) {
   addTableSheet(wb, 'FUP 내역', `F/up 내역 ${fuRows.length}건`, `${stampText} · 최근 날짜 순`, [
     { header: 'No', width: 5, align: 'center', value: (x, i) => i + 1 },
     { header: 'F/up 날짜', width: 11.5, align: 'center', value: (x) => x.f.date || '' },
-    { header: '소통 대상', width: 14, align: 'center', value: (x) => x.f.target || '' },
+    { header: '소통 대상', width: 16, align: 'center', value: (x) => fuTg(x.f).join('\n') },
     { header: '소통한 인원', width: 16, align: 'center', value: (x) => fuPeople(x.f, nameOf) },
     { header: '소통 내용', width: 64, value: (x) => x.f.text || '' },
     { header: '기록 요지', width: 36, value: (x) => x.r.title, style: (c) => bold(c) },
