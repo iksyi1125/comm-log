@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.5';
+const APP_VERSION = '2026.12.22.6';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
