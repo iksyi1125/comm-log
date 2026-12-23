@@ -255,7 +255,7 @@ table.grid{ display:none; }
 .fu-form{ display:grid; grid-template-columns:1fr; gap:8px; }
 .fu-form .fu-line{ display:flex; gap:8px; }
 .fu-form .fu-line input{ flex:1; }
-.fu-form textarea.input{ min-height:76px; }
+.fu-form textarea.input{ min-height:130px; }
 .timeline{ list-style:none; margin:14px 0 0; padding:0; }
 .timeline li{ position:relative; padding:0 0 14px 20px; }
 .timeline li::before{ content:''; position:absolute; left:4px; top:7px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
@@ -431,6 +431,7 @@ html, body, .page{ overscroll-behavior-y:contain; }
   .detail.wide .info-row.top .k{ padding-top:3px; }
   .detail.wide .info-row .body-text{ font-weight:500; }
   .detail.wide .w-off{ opacity:.38; filter:grayscale(1); pointer-events:none; user-select:none; }
+  .detail.wide .fu-form textarea.input{ min-height:240px; }
   .w-head{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
   .w-head .sp{ flex:1; }
   .w-grid{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; align-items:start; }

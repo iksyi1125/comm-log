@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.6';
+const APP_VERSION = '2026.12.23.7';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -808,6 +808,19 @@ function renderRecords(view, selId, keepToolbar) {
   }
 }
 
+// 사용자가 늘려 놓은 입력 칸의 높이를 기억합니다. 화면이 다시 그려져도(자동 반영 포함) 줄어들지 않게 합니다.
+const BOX_KEY = 'unionlog-box-h';
+const boxH = (() => { try { return JSON.parse(localStorage.getItem(BOX_KEY)) || {}; } catch (e) { return {}; } })();
+function restoreBoxHeights(root) {
+  ['fuText', 'noteText'].forEach((id) => { const t = $('#' + id, root); if (t && boxH[id]) t.style.height = boxH[id]; });
+}
+document.addEventListener('pointerup', (e) => {
+  const t = e.target;
+  if (!t || !['fuText', 'noteText'].includes(t.id) || !t.style.height || boxH[t.id] === t.style.height) return;
+  boxH[t.id] = t.style.height;
+  try { localStorage.setItem(BOX_KEY, JSON.stringify(boxH)); } catch (err) { /* 저장하지 못해도 동작에는 영향이 없습니다. */ }
+});
+
 const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), targets: [], people: [], etc: '', note: null });
 function renderDetail(el, r, wide, editing) {
   // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
@@ -908,6 +921,7 @@ function renderDetail(el, r, wide, editing) {
     </div>`;
   }
   el.scrollTop = scroll;
+  restoreBoxHeights(el);
   const det = el.querySelector('details.hist');
   det.addEventListener('toggle', () => { S.histOpen = det.open ? r.id : ''; if (det.open) loadHistory(r.id, el); });
   if (det.open) loadHistory(r.id, el);
