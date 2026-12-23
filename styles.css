@@ -386,6 +386,14 @@ html, body, .page{ overscroll-behavior-y:contain; }
   table.grid tr.expand > td, table.grid tbody tr.expand:hover > td{ padding:0; background:#fdfbf6; border-bottom:2px solid var(--ink); border-left:3px solid var(--accent); }
   .sec.alert table.grid{ border-top-color:var(--danger); }
   .detail.wide{ max-width:none; margin:0; padding:14px 20px 18px; }
+  /* PC: 목록에서 펼쳐진 자리에 나오는 수정 칸 */
+  .form-wrap.inline{ max-width:none; margin:0; padding:14px 20px 18px; display:grid; grid-template-columns:1fr 1fr; column-gap:28px; align-items:start; background:var(--card, #fff); cursor:default; }
+  .form-wrap.inline .inline-title{ grid-column:1 / -1; font-size:13px; font-weight:800; color:var(--accent-text); margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+  .form-wrap.inline .field:has(#f-title), .form-wrap.inline .field:has(#f-content), .form-wrap.inline .field:has(.tg-group), .form-wrap.inline .form-actions{ grid-column:1 / -1; }
+  .form-wrap.inline #f-content{ min-height:90px; }
+  .form-wrap.inline .form-actions{ position:static; background:none; padding:4px 0 0; }
+  .form-wrap.inline .form-actions .btn-row{ justify-content:flex-end; }
+  .form-wrap.inline .form-actions .btn{ flex:none; min-width:120px; }
   .w-head{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
   .w-head .sp{ flex:1; }
   .w-grid{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; align-items:start; }

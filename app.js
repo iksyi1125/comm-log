@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.2';
+const APP_VERSION = '2026.12.23.3';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -531,13 +531,15 @@ function route(force = false) {
   // 입력 중인 화면은 데이터가 바뀌어도 다시 그리지 않습니다.
   if (!changed && !force && (r.name === 'new' || r.name === 'edit')) return;
   lastRouteKey = key;
-  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === (r.name === 'edit' ? 'new' : r.name)));
+  // PC에서는 기록을 수정할 때 화면을 바꾸지 않고, 목록에서 펼쳐진 자리에 수정 칸을 보여 줍니다.
+  const inlineEdit = r.name === 'edit' && pcMQ.matches && canEdit() && S.records.some((x) => x.id === r.id);
+  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === (inlineEdit ? 'records' : r.name === 'edit' ? 'new' : r.name)));
   const titles = { my: 'MY', overview: '개요', records: '소통 기록', new: '새 기록', edit: '기록 수정', settings: '설정' };
-  $('#viewTitle').textContent = titles[r.name] || '개요';
+  $('#viewTitle').textContent = inlineEdit ? titles.records : (titles[r.name] || '개요');
   const view = $('#view');
   const host = $('#pageHost');
-  if (r.name === 'records') {
-    const sameList = !changed && view.dataset.view === 'records';
+  if (r.name === 'records' || inlineEdit) {
+    const sameList = (!changed || inlineEdit || prevName === 'edit') && view.dataset.view === 'records';
     renderRecords(view, r.id, sameList);
   } else {
     host.innerHTML = '';
@@ -548,7 +550,7 @@ function route(force = false) {
     else if (r.name === 'my') renderMy(view);
     else renderOverview(view);
   }
-  if (changed && !(r.name === 'records' && (r.id || prevName === 'records'))) scrollTo(0, 0);
+  if (changed && !inlineEdit && !(r.name === 'records' && (r.id || prevName === 'records' || (prevName === 'edit' && pcMQ.matches)))) scrollTo(0, 0);
   if (changed && r.name === 'records' && r.id && pcMQ.matches) $('tr.sel')?.scrollIntoView({ block: 'nearest' });
   updateChrome();
 }
@@ -740,6 +742,10 @@ function renderRecords(view, selId, keepToolbar) {
     list = filtered(); keepToolbar = false;
   }
   const pc = pcMQ.matches;
+  const editing = pc && parseRoute().name === 'edit' && !!sel;
+  // 수정 중에 목록이 다시 그려져도(검색, 걸러 보기) 작성 중인 수정 칸은 그대로 유지합니다.
+  const keptForm = editing && $('#recForm') && $('#recForm').dataset.id === selId ? $('#recForm') : null;
+  if (keptForm) keptForm.remove();
   const cats = S.settings.categories || [];
   const active0 = document.activeElement;
   const focusId = active0 && ['fuText', 'fuDate', 'fuPeopleEtc', 'noteText'].includes(active0.id) ? active0.id : '';
@@ -780,7 +786,11 @@ function renderRecords(view, selId, keepToolbar) {
     // PC: 선택한 줄 바로 아래로 상세와 F/up 작성란이 펼쳐집니다.
     host.innerHTML = ''; document.body.style.overflow = '';
     const inline = $('#inlineDetail');
-    if (sel && inline) renderDetail(inline, sel, true);
+    if (sel && inline) {
+      if (!editing) renderDetail(inline, sel, true);
+      else if (keptForm) inline.replaceChildren(keptForm);
+      else renderForm(inline, sel, true);
+    }
   } else if (selId && sel) {
     let page = $('.page', host);
     if (!page) { host.innerHTML = '<div class="page" id="detailPage"></div>'; page = $('.page', host); document.body.style.overflow = 'hidden'; }
@@ -889,8 +899,8 @@ async function loadHistory(id, el) {
 // ──────────────────────────────────────────────────────────────
 // 입력·수정
 // ──────────────────────────────────────────────────────────────
-function renderForm(view, rec) {
-  view.dataset.view = 'form';
+function renderForm(view, rec, inline) {
+  if (!inline) view.dataset.view = 'form';
   if (!canEdit()) { view.innerHTML = '<div class="empty">열람자는 기록을 작성할 수 없습니다.</div>'; return; }
   if (location.hash.startsWith('#/edit') && !rec) { view.innerHTML = '<div class="empty">기록을 찾을 수 없습니다.</div>'; return; }
   const r = rec || { date: today(), channel: '', title: '', content: '', category: '', priority: 'normal', status: 'progress', dueDate: '', owner: '' };
@@ -901,8 +911,9 @@ function renderForm(view, rec) {
   const ownerNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const ownerEtc = !!r.owner && !ownerNames.includes(r.owner);
   view.innerHTML = `
-    <form id="recForm" class="form-wrap" autocomplete="off">
-      ${demoBar()}
+    <form id="recForm" class="form-wrap ${inline ? 'inline' : ''}" data-id="${rec ? esc(rec.id) : ''}" autocomplete="off">
+      ${inline ? '<div class="inline-title">기록 수정</div>' : ''}
+      ${inline ? '' : demoBar()}
       <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       ${canPrivate() ? `<div class="field"><span class="lbl">공개 범위</span><div class="seg full" id="scSeg">${['all', 'private'].map((k) => `<button type="button" data-act="pickSeg" data-name="scope" data-v="${k}" class="${(isPriv(rec) ? 'private' : 'all') === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div><input type="hidden" name="scope" value="${isPriv(rec) ? 'private' : 'all'}"><div class="hint" style="margin-top:6px">담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.</div></div>` : ''}

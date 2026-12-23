@@ -1,5 +1,5 @@
 // 앱 화면 파일만 저장해 두고(데이터는 저장하지 않음), 항상 최신 파일을 먼저 받아 옵니다.
-const CACHE = 'unionlog-2026.12.23.2';
+const CACHE = 'unionlog-2026.12.23.3';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'export.js', 'relay.js', 'firebase-config.js', 'mail-config.js', 'manifest.json',
   'vendor/firebase.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png'
