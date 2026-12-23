@@ -52,6 +52,9 @@ button{ cursor:pointer; }
 .tag.sc{ background:transparent; color:var(--danger); border:1px solid var(--danger); }
 .relay-tag{ font-size:11.5px; font-weight:700; color:var(--accent-text); border:1px solid var(--accent); padding:3px 8px; white-space:nowrap; }
 .relay-tag[hidden], .relay-btn[hidden]{ display:none; }
+.idle-clock{ font-size:12px; font-weight:700; color:var(--text-3); font-variant-numeric:tabular-nums; white-space:nowrap; border:1px solid var(--line); padding:5px 9px; background:#fff; }
+.idle-clock.warn{ color:var(--danger); border-color:var(--danger); }
+.idle-clock[hidden]{ display:none; }
 .relay-btn{ width:26px; height:26px; padding:0; display:inline-flex; align-items:center; justify-content:center; background:transparent; border:1px solid var(--line); color:var(--text); cursor:pointer; flex:none; }
 .relay-btn svg{ width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .relay-btn:hover{ border-color:var(--accent); color:var(--accent-text); }
@@ -391,20 +394,35 @@ html, body, .page{ overscroll-behavior-y:contain; }
   .sec.alert table.grid{ border-top-color:var(--danger); }
   .detail.wide{ max-width:none; margin:0; padding:14px 20px 18px; }
   /* PC: 목록에서 펼쳐진 자리에 나오는 수정 칸 */
-  .form-wrap{ display:block; max-width:1120px; margin:0; padding:16px 22px 18px; background:var(--card, #fff); border:1px solid var(--line); }
-  .form-wrap.inline{ max-width:none; border:0; padding:14px 20px 18px; cursor:default; }
-  .form-wrap .inline-title{ font-size:13px; font-weight:800; color:var(--accent-text); margin:0 0 14px; padding-bottom:8px; border-bottom:1px solid var(--line); }
-  .form-wrap .f-cols{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:32px; align-items:stretch; }
-  .form-wrap .f-col{ display:flex; flex-direction:column; min-width:0; }
-  .form-wrap .f-col + .f-col{ border-left:1px solid var(--line); padding-left:32px; }
-  .form-wrap .f-sec{ display:block; font-size:11px; font-weight:800; letter-spacing:.04em; color:var(--accent-text); margin:0 0 12px; }
-  .form-wrap .f-col .field{ order:0; }
-  .form-wrap .f-col .field:last-child{ margin-bottom:0; }
-  .form-wrap .field:has(#f-content){ flex:1; display:flex; flex-direction:column; }
-  .form-wrap #f-content{ flex:1; min-height:130px; }
-  .form-wrap .form-actions{ position:static; background:none; padding:14px 0 0; margin-top:16px; border-top:1px solid var(--line); }
+  /* PC 입력 칸: 기록 화면의 정보 칸과 같은 바탕, 같은 글자, 같은 줄 모양 */
+  .form-wrap{ display:block; max-width:660px; margin:0; }
+  .form-wrap.inline{ max-width:none; cursor:default; }
+  .form-wrap .f-cols{ display:block; background:var(--tint-2); border-radius:var(--r-md); padding:4px 14px; }
+  .form-wrap .f-col{ display:block; }
+  .form-wrap .f-col + .f-col{ border-top:1px dashed #efe8dc; }
+  .form-wrap .f-sec, .form-wrap .hint, .form-wrap .field > .lbl small{ display:none; }
+  .form-wrap .field{ order:0; display:grid; grid-template-columns:84px minmax(0,1fr); grid-auto-rows:min-content; align-items:center; margin:0; padding:5px 0; min-height:44px; border-bottom:1px dashed #efe8dc; }
+  .form-wrap .f-col .field:last-child{ border-bottom:0; }
+  .form-wrap .field > label, .form-wrap .field > .lbl{ grid-column:1; grid-row:1 / span 6; align-self:start; margin:0; padding-top:8px; font-size:12px; font-weight:700; color:var(--text-3); }
+  .form-wrap .field > :not(label):not(.lbl){ grid-column:2; }
+  .form-wrap .field .input{ background-color:transparent; border:0; border-bottom:1px solid #d9cfbd; border-radius:0; box-shadow:none; padding:4px 0; min-height:0; height:auto; font-size:13.5px; font-weight:600; color:var(--ink-2); }
+  .form-wrap .field .input:focus{ outline:0; box-shadow:none; border-bottom-color:var(--accent); }
+  .form-wrap .field select.input, .form-wrap .field input[type=date].input{ width:auto; max-width:100%; justify-self:start; }
+  .form-wrap .field select.input{ padding-right:24px; min-width:120px; }
+  .form-wrap #f-title{ font-weight:800; }
+  .form-wrap #f-content{ font-size:14.5px; font-weight:500; line-height:1.6; min-height:52px; field-sizing:content; resize:vertical; }
+  .form-wrap #f-owner-etc{ margin-top:4px !important; }
+  .form-wrap .field:has(#f-due){ grid-template-columns:84px auto minmax(0,1fr); }
+  .form-wrap .field .quick{ grid-column:3; margin:0 0 0 12px; display:flex; gap:4px; flex-wrap:wrap; }
+  .form-wrap .field .quick button{ font-size:11.5px; font-weight:700; padding:1px 6px; min-height:0; background:transparent; border:1px dashed #d9cfbd; border-radius:var(--r-sm); color:var(--text-3); }
+  .form-wrap .tg-group{ margin:3px 0; gap:8px; align-items:center; }
+  .form-wrap .tg-group .site{ width:30px; padding-top:0; font-size:12px; }
+  .form-wrap .tg-group .chips{ gap:0; }
+  .form-wrap .tg-group .chip{ font-size:12px; font-weight:700; padding:1px 6px; min-height:0; height:auto; margin:1px 4px 1px 0; border-radius:var(--r-sm); background:transparent; border:1px dashed #d9cfbd; color:var(--text-4); box-shadow:none; }
+  .form-wrap .tg-group .chip.on{ background:#fff; border:1px solid var(--line); color:var(--text-2); }
+  .form-wrap .form-actions{ position:static; background:none; padding:0; margin:10px 0 13px; }
   .form-wrap .form-actions .btn-row{ justify-content:flex-end; }
-  .form-wrap .form-actions .btn{ flex:none; min-width:120px; }
+  .form-wrap .form-actions .btn{ flex:none; min-width:110px; }
   /* PC: 기록 화면의 왼쪽 틀 안에서 그대로 수정 */
   .detail.wide .w-head{ min-height:34px; margin-bottom:8px; }
   .detail.wide .w-head .eyebrow{ margin:0 2px; }
@@ -413,23 +431,6 @@ html, body, .page{ overscroll-behavior-y:contain; }
   .detail.wide .info-row.top .k{ padding-top:3px; }
   .detail.wide .info-row .body-text{ font-weight:500; }
   .detail.wide .w-off{ opacity:.38; filter:grayscale(1); pointer-events:none; user-select:none; }
-  .form-wrap.inline{ padding:0; background:none; }
-  .form-wrap.inline .f-cols{ display:block; background:#fff; border:1px solid var(--accent); border-radius:var(--r-md); padding:4px 14px; }
-  .form-wrap.inline .f-col{ display:block; }
-  .form-wrap.inline .f-col + .f-col{ border-left:0; padding-left:0; border-top:1px dashed #efe8dc; }
-  .form-wrap.inline .f-sec, .form-wrap.inline .hint{ display:none; }
-  .form-wrap.inline .field{ display:grid; grid-template-columns:84px minmax(0,1fr); align-items:center; margin:0; padding:6px 0; min-height:44px; border-bottom:1px dashed #efe8dc; }
-  .form-wrap.inline .f-col .field:last-child{ border-bottom:0; }
-  .form-wrap.inline .field > label, .form-wrap.inline .field > .lbl{ grid-column:1; grid-row:1 / span 6; align-self:start; margin:0; padding-top:9px; font-size:12px; }
-  .form-wrap.inline .field > .lbl small{ display:none; }
-  .form-wrap.inline .field > :not(label):not(.lbl){ grid-column:2; }
-  .form-wrap.inline .field .input{ padding-top:7px; padding-bottom:7px; font-size:14px; }
-  .form-wrap.inline .field:has(#f-content){ display:grid; flex:none; }
-  .form-wrap.inline #f-content{ min-height:96px; }
-  .form-wrap.inline .tg-group{ margin-bottom:4px; }
-  .form-wrap.inline .field .seg{ margin-bottom:0; }
-  .form-wrap.inline .field{ grid-auto-rows:min-content; }
-  .form-wrap.inline .form-actions{ margin-top:10px; padding-top:0; border-top:0; margin-bottom:13px; }
   .w-head{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
   .w-head .sp{ flex:1; }
   .w-grid{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; align-items:start; }

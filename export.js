@@ -304,7 +304,7 @@ function recHTML(r, P, nameOf) {
       <div><div class="eyebrow">내용</div><div class="box"><div class="text">${r.content ? esc(r.content) : '<span style="color:#a89e8d">상세 내용이 없습니다.</span>'}</div></div>
         <div class="info">
           <div><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
-          <div><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
+          <div><span class="k">등록일</span><span class="v">${fullDate(r.date)}</span></div>
           <div><span class="k">대상자</span><span class="v">${tgCells(r) || '-'}</span></div>
           <div><span class="k">납기일</span><span class="v">${r.dueDate ? fullDate(r.dueDate) : '없음'}</span></div>
           <div><span class="k">F/up 담당</span><span class="v">${esc(r.owner) || '미정'}</span></div>
@@ -319,7 +319,7 @@ function recHTML(r, P, nameOf) {
 
 // 개요의 "납기가 지난 기록" 표: 줄을 누르면 기록 탭에서 해당 기록이 펼쳐집니다.
 function overRowsHTML(list, P) {
-  return `<div class="list alert"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
+  return `<div class="list alert"><div class="head cols"><span>등록일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
     ${list.map((r) => { const due = dueInfo(r, P.today); const lf = sortedFus(r, true)[0];
       return `<div class="rec"><summary class="cols" data-open="${esc(r.id)}" style="cursor:pointer;font-size:13.5px;color:var(--text)">
         <span class="d">${shortDate(r.date)}</span><span>${tgCells(r)}</span><span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</span>
@@ -373,7 +373,7 @@ function buildHTML(P, ctx) {
         <div><h2>F/up 담당별 <small>진행 중인 기록</small></h2>${statTable(['담당', '진행 중', '납기 지남'], P.byOwner, '진행 중인 기록이 없습니다.', true)}</div>
         ${P.hasCat ? `<div><h2>카테고리별</h2>${statTable(['카테고리', '전체', '진행 중'], P.byCat, '')}</div>` : ''}
       </div>
-      <div class="foot">평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
+      <div class="foot">평균 처리 기간은 등록일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
     </section>
 
     <section class="view" id="view-records" hidden>
@@ -385,7 +385,7 @@ function buildHTML(P, ctx) {
         <span class="count" id="count"></span>
       </div>
       ${cats.length ? `<div class="toolbar" style="margin-top:-4px"><div class="chips" id="catChips"><button class="chip on" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>` : '<span id="catChips"></span>'}
-      <div class="list" id="recList"><div class="head cols"><span>소통일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
+      <div class="list" id="recList"><div class="head cols"><span>등록일</span><span>대상자</span><span>카테고리</span><span>요지 / 내용</span><span>상태</span><span>납기</span><span>F/up 담당</span><span>최근 F/up</span></div>
         ${all.map((r) => recHTML(r, P, nameOf)).join('')}
         <div class="empty none-msg">조건에 맞는 기록이 없습니다.</div></div>
       <div class="foot">이 파일은 ${stampText}으로 만든 읽기 전용 사본이며, 이후에 바뀐 내용은 반영되지 않습니다. 줄을 누르면 그 아래로 상세 내용과 F/up 내역이 펼쳐집니다.</div>
@@ -474,7 +474,7 @@ async function buildXLSX(P, ctx) {
   const base = [
     { header: 'No', width: 5, align: 'center', value: (r, i) => i + 1 },
     { header: '구분', width: 10, align: 'center', value: (r) => ORIGIN[og(r)] + (r.scope === 'private' ? ' (전용)' : ''), style: (c, r) => { if (og(r) === 'out') bold(c, C.accent); } },
-    { header: '소통일', width: 11.5, align: 'center', value: (r) => r.date || '' },
+    { header: '등록일', width: 11.5, align: 'center', value: (r) => r.date || '' },
     { header: '대상자', width: 16, align: 'center', value: (r) => tgList(r).join('\n') },
     { header: '카테고리', width: 11, align: 'center', value: (r) => r.category || '' },
     { header: '요지', width: 34, value: (r) => r.title, style: (c) => bold(c) },
@@ -555,7 +555,7 @@ async function buildXLSX(P, ctx) {
     { header: '소통 내용', width: 64, value: (x) => x.f.text || '' },
     { header: '기록 요지', width: 36, value: (x) => x.r.title, style: (c) => bold(c) },
     { header: '기록 대상자', width: 16, align: 'center', value: (x) => tgList(x.r).join('\n') },
-    { header: '소통일', width: 11.5, align: 'center', value: (x) => x.r.date || '' },
+    { header: '등록일', width: 11.5, align: 'center', value: (x) => x.r.date || '' },
     { header: '상태', width: 9, align: 'center', value: (x) => STATUS[x.r.status] || '', style: (c, x) => statusStyle(c, x.r) },
   ], fuRows, C.accent);
 

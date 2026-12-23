@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.5';
+const APP_VERSION = '2026.12.23.6';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -472,6 +472,7 @@ function renderShell() {
         <span class="relay-tag" id="relayTag" title="사내 PC처럼 저장소에 직접 연결할 수 없는 곳에서 접속 중입니다. 다른 사람이 입력한 내용은 1분마다 자동으로 반영되며, 5분 동안 입력이 없으면 자동으로 로그아웃합니다." hidden>사내 PC 접속 중</span>
         <button class="relay-btn" id="relayBtn" data-act="relayRefresh" title="새로 고침: 다른 사람이 입력한 내용을 지금 다시 불러옵니다" aria-label="새로 고침" hidden>${ICON.refresh}</button>
         <span class="sp"></span>
+        <span class="idle-clock" id="idleClock" title="사내 PC 접속 중에는 입력이 없으면 자동으로 로그아웃합니다. 마우스나 키보드를 사용하면 남은 시간이 처음으로 돌아갑니다." hidden></span>
         <button class="my-btn mobile-only" data-go="#/my" data-nav="my" title="나와 관련된 기록">MY</button>
         <button class="icon-btn" data-act="quick" data-q="alert" title="납기 알림: 납기가 지났거나 임박한 기록 보기" id="bellBtn">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
         <button class="icon-btn mobile-only" data-go="#/settings" data-nav="settings" title="설정">${ICON.gear}</button>
@@ -585,7 +586,7 @@ function rowHTML(r, selId) {
 // 휴대폰에서는 목록(list), PC에서는 가로로 넓은 표(grid)가 보입니다.
 function listBlock(list, selId, emptyText) {
   return `<div class="list cards">${list.length ? `<div class="list-head"><span>내용</span><span>담당</span><span>납기</span></div>${list.map((r) => itemHTML(r, { selected: selId })).join('')}` : `<div class="empty">${emptyText}</div>`}</div>
-    <table class="grid"><thead><tr><th>소통일</th><th>대상자</th><th>카테고리</th><th>요지 / 내용</th><th>상태</th><th>납기</th><th>F/up 담당</th><th>최근 F/up</th></tr></thead>
+    <table class="grid"><thead><tr><th>등록일</th><th>대상자</th><th>카테고리</th><th>요지 / 내용</th><th>상태</th><th>납기</th><th>F/up 담당</th><th>최근 F/up</th></tr></thead>
       <tbody>${list.length ? list.map((r) => rowHTML(r, selId)).join('') : `<tr class="none"><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody></table>`;
 }
 
@@ -667,7 +668,7 @@ function renderOverview(view) {
       <section class="sec"><div class="sec-head"><h3>F/up 담당별</h3><span class="cnt">진행 중인 기록</span></div>${statTable(['담당', '진행 중', '납기 지남'], byOwner, '진행 중인 기록이 없습니다.')}</section>
       ${hasCat ? `<section class="sec"><div class="sec-head"><h3>카테고리별</h3></div>${statTable(['카테고리', '전체', '진행 중'], byCat, '아직 기록이 없습니다.')}</section>` : ''}
     </div>
-    <div class="hint" style="margin-top:0">평균 처리 기간은 소통일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
+    <div class="hint" style="margin-top:0">평균 처리 기간은 등록일부터 완료일까지의 평균 일수이고, 납기 준수율은 납기일이 있는 완료 기록 중 납기일 안에 완료한 비율입니다.</div>
     <div class="version">앱 ${APP_VERSION}</div>`;
 }
 // MY: 나와 관련된 기록 (내가 F/up 담당, 내가 등록, 내가 F/up 작성)
@@ -768,7 +769,7 @@ function renderRecords(view, selId, keepToolbar) {
         ${canPrivate() ? `<div class="seg" id="scopeSeg">${[['', '전체 범위'], ['all', SCOPE.all], ['private', SCOPE.private]].map(([k, l]) => `<button data-act="scope" data-v="${k}" class="${(f.scope || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
         ${cats.length ? `<div class="chips scroll"><button class="chip sub ${!f.cat ? 'on' : ''}" data-act="cat" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip sub ${f.cat === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}<button class="chip sub ${f.cat === '__none' ? 'on' : ''}" data-act="cat" data-v="__none">미분류</button></div>` : ''}
         <div class="tool-row">
-          <select class="input" id="sort"><option value="due">납기 빠른 순</option><option value="date">소통일 최신순</option><option value="updated">최근 수정순</option></select>
+          <select class="input" id="sort"><option value="due">납기 빠른 순</option><option value="date">등록일 최신순</option><option value="updated">최근 수정순</option></select>
           <button class="chip ${f.archived ? 'on' : ''}" data-act="archived">보관함</button>
           <span class="sp"></span>
           <span class="num" id="recCount" style="font-size:12px;color:var(--text-4);font-weight:700">${list.length}건</span>
@@ -821,7 +822,7 @@ function renderDetail(el, r, wide, editing) {
     ${canEdit() ? `<button class="btn ${wide ? 'sm' : ''}" data-act="archive" data-id="${r.id}">${r.archived ? '보관 해제' : '보관'}</button>` : ''}
     ${isAdmin() ? `<button class="btn danger ${wide ? 'sm' : ''}" data-act="delete" data-id="${r.id}">삭제</button>` : ''}`;
   const info = `<div class="info-box">
-      ${wide ? `<div class="info-row"><span class="k">소통일</span><span class="v">${fullDate(r.date)}</span></div>
+      ${wide ? `<div class="info-row"><span class="k">등록일</span><span class="v">${fullDate(r.date)}</span></div>
       <div class="info-row"><span class="k">대상자</span><span class="v tgs">${targetCells(r) || '<span style="color:var(--text-4)">미입력</span>'}</span></div>` : ''}
       <div class="info-row"><span class="k">구분</span><span class="v">${ORIGIN[og(r)]}</span></div>
       <div class="info-row"><span class="k">납기일</span><span class="v">${r.dueDate ? `${fullDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : '<span style="color:var(--text-4)">없음</span>'}</span></div>
@@ -865,7 +866,7 @@ function renderDetail(el, r, wide, editing) {
     const none = (t) => `<span style="color:var(--text-4)">${t}</span>`;
     const row = (k, v, cls) => `<div class="info-row ${cls || ''}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
     const infoWide = `<div class="info-box">
-      ${row('소통일', fullDate(r.date))}
+      ${row('등록일', fullDate(r.date))}
       ${row('대상자', targetCells(r) || none('미입력'), 'tgs-row')}
       ${row('요지', `<b>${esc(r.title)}</b>`)}
       ${row('상세 내용', r.content ? `<div class="body-text">${esc(r.content)}</div>` : none('없음'), 'top')}
@@ -933,13 +934,18 @@ function renderForm(view, rec, inline) {
   const etcTargets = rTargets.filter((x) => !TARGET_ALL.includes(x));
   const ownerNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const ownerEtc = !!r.owner && !ownerNames.includes(r.owner);
+  // PC에서는 기록 화면과 같은 줄 모양을 유지하기 위해, 고르는 항목을 목록(select)으로 표시합니다.
+  const pcForm = pcMQ.matches;
+  const segField = (cls, label, id, name, opts, cur, hintText) => (pcForm
+    ? `<div class="field ${cls}"><label for="${id}">${label}</label><select class="input" id="${id}" name="${name}">${opts.map(([k, t]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`
+    : `<div class="field ${cls}"><span class="lbl">${label}</span><div class="seg full" id="${id}">${opts.map(([k, t]) => `<button type="button" data-act="pickSeg" data-name="${name}" data-v="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div><input type="hidden" name="${name}" value="${esc(cur)}">${hintText ? `<div class="hint" style="margin-top:6px">${hintText}</div>` : ''}</div>`);
   view.innerHTML = `
     <form id="recForm" class="form-wrap ${inline ? 'inline' : ''}" data-id="${rec ? esc(rec.id) : ''}" autocomplete="off">
       ${inline ? '' : demoBar()}
       <div class="f-cols">
       <div class="f-col">
         <div class="f-sec">소통 내용</div>
-      <div class="field f-date"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
+      <div class="field f-date"><label for="f-date">등록일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자 <small>여러 명 선택 가능</small></span>
         ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = targetName(g.site, x); return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
         <div class="tg-group"><span class="site">기타</span><input class="input" id="f-target-etc" value="${esc(etcTargets.join(', '))}" placeholder="직접 입력 (여러 명은 쉼표로 구분)" maxlength="150"></div>
@@ -949,12 +955,12 @@ function renderForm(view, rec, inline) {
       </div>
       <div class="f-col">
         <div class="f-sec">분류 · 관리</div>
-      <div class="field f-origin"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
-      ${canPrivate() ? `<div class="field f-scope"><span class="lbl">공개 범위</span><div class="seg full" id="scSeg">${['all', 'private'].map((k) => `<button type="button" data-act="pickSeg" data-name="scope" data-v="${k}" class="${(isPriv(rec) ? 'private' : 'all') === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div><input type="hidden" name="scope" value="${isPriv(rec) ? 'private' : 'all'}"><div class="hint" style="margin-top:6px">담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.</div></div>` : ''}
-      <div class="field"><span class="lbl">카테고리</span>
+      ${segField('f-origin', '구분', 'ogSeg', 'origin', ['in', 'out'].map((k) => [k, ORIGIN[k]]), og(r), '조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.')}
+      ${canPrivate() ? segField('f-scope', '공개 범위', 'scSeg', 'scope', ['all', 'private'].map((k) => [k, SCOPE[k]]), isPriv(rec) ? 'private' : 'all', '담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.') : ''}
+      ${pcForm ? `<div class="field"><label for="catChips">카테고리</label><select class="input" id="catChips" name="category"><option value="">없음</option>${catList.map((c) => `<option value="${esc(c)}" ${r.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>` : `<div class="field"><span class="lbl">카테고리</span>
         ${catList.length ? `<div class="chips" id="catChips"><button type="button" class="chip ${!r.category ? 'on' : ''}" data-act="pickCat" data-v="">없음</button>${catList.map((c) => `<button type="button" class="chip ${r.category === c ? 'on' : ''}" data-act="pickCat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : `<div class="hint" style="margin-top:0">${isAdmin() ? '설정 › 카테고리에서 항목을 추가하면 여기에서 고를 수 있습니다.' : '관리자가 카테고리를 정하면 여기에서 고를 수 있습니다.'}</div>`}
         <input type="hidden" name="category" value="${esc(r.category)}">
-      </div>
+      </div>`}
       <div class="field"><label for="f-due">납기일</label><input class="input" type="date" id="f-due" name="dueDate" value="${esc(r.dueDate)}">
         <div class="quick"><button type="button" data-act="dueQuick" data-v="0">없음</button><button type="button" data-act="dueQuick" data-v="3">3일 뒤</button><button type="button" data-act="dueQuick" data-v="7">1주 뒤</button><button type="button" data-act="dueQuick" data-v="14">2주 뒤</button><button type="button" data-act="dueQuick" data-v="30">한 달 뒤</button></div></div>
       <div class="field"><label for="f-owner">F/up 담당</label>
@@ -965,8 +971,8 @@ function renderForm(view, rec, inline) {
         </select>
         <input class="input" id="f-owner-etc" value="${esc(ownerEtc ? r.owner : '')}" placeholder="담당자 이름을 직접 입력해 주세요" maxlength="100" style="margin-top:8px" ${ownerEtc ? '' : 'hidden'}>
       </div>
-      <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
-      <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
+      ${segField('', '중요도', 'priSeg', 'priority', ['high', 'normal', 'low'].map((k) => [k, PRIORITY[k]]), r.priority || 'normal')}
+      ${segField('', '상태', 'stSeg', 'status', STATUS_KEYS.map((k) => [k, STATUS[k].label]), r.status)}
       </div>
       </div>
       <div class="form-actions"><div class="btn-row">
@@ -977,14 +983,14 @@ function renderForm(view, rec, inline) {
   $('#recForm').addEventListener('submit', (e) => { e.preventDefault(); saveForm(rec); });
 }
 
-const FIELD_LABEL = { date: '소통일', channel: '대상자', title: '요지', content: '내용', category: '카테고리', priority: '중요도', status: '상태', dueDate: '납기일', owner: 'F/up 담당' };
+const FIELD_LABEL = { date: '등록일', channel: '대상자', title: '요지', content: '내용', category: '카테고리', priority: '중요도', status: '상태', dueDate: '납기일', owner: 'F/up 담당' };
 async function saveForm(rec) {
   const fd = new FormData($('#recForm'));
   const v = Object.fromEntries([...fd.entries()].map(([k, x]) => [k, String(x).trim()]));
   const targets = [...new Set([...[...document.querySelectorAll('#recForm [data-act=pickTarget].on')].map((b) => b.dataset.v), ...splitNames($('#f-target-etc').value)])].slice(0, 30);
   v.channel = targets.join(', ').slice(0, 200);
   if (v.owner === '__etc') v.owner = ($('#f-owner-etc').value || '').trim();
-  if (!v.date || !v.title) { toast('소통일과 요지는 꼭 적어 주세요.', true); return; }
+  if (!v.date || !v.title) { toast('등록일과 요지는 꼭 적어 주세요.', true); return; }
   const data = {
     date: v.date, channel: v.channel, title: v.title, content: v.content, category: v.category,
     priority: v.priority || 'normal', status: v.status || 'progress', dueDate: v.dueDate, owner: v.owner,
@@ -1640,22 +1646,34 @@ const IDLE_MS = (useEmulator && Number(params.get('idle')) > 0 ? Number(params.g
 const IDLE_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove', 'scroll'];
 let idleTimer = null; let lastInput = 0; let idleNote = '';
 const idleBump = () => { lastInput = Date.now(); };
+function showIdleClock(left) {
+  const el = $('#idleClock'); if (!el) return;
+  if (left === null) { el.hidden = true; return; }
+  const sec = Math.max(0, Math.ceil(left / 1000));
+  el.hidden = false;
+  el.textContent = `자동 로그아웃 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  el.classList.toggle('warn', sec <= 60);
+}
 function stopIdleWatch() {
   if (!idleTimer) return;
   clearInterval(idleTimer); idleTimer = null;
   IDLE_EVENTS.forEach((ev) => window.removeEventListener(ev, idleBump, true));
+  showIdleClock(null);
 }
 function startIdleWatch() {
   stopIdleWatch();
   lastInput = Date.now();
   IDLE_EVENTS.forEach((ev) => window.addEventListener(ev, idleBump, { passive: true, capture: true }));
+  showIdleClock(IDLE_MS);
+  // 1초마다 남은 시간을 표시합니다. 입력이 있으면 lastInput이 바뀌어 남은 시간이 처음으로 돌아갑니다.
   idleTimer = setInterval(() => {
     if (!S.relay || !S.me) { stopIdleWatch(); return; }
-    if (Date.now() - lastInput < IDLE_MS) return;
+    const left = IDLE_MS - (Date.now() - lastInput);
+    if (left > 0) { showIdleClock(left); return; }
     stopIdleWatch();
     idleNote = `${Math.round(IDLE_MS / 60000) || 1}분 동안 입력이 없어서 자동으로 로그아웃했습니다. 계속 사용하려면 다시 로그인해 주세요.`;
     S.db.signOut().catch((e) => console.error(e));
-  }, Math.min(15000, IDLE_MS / 4));
+  }, 1000);
 }
 
 // 로그인한 계정이 명단에 있는지 확인합니다.
