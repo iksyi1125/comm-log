@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.7';
+const APP_VERSION = '2026.12.23.8';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -749,8 +749,8 @@ function renderRecords(view, selId, keepToolbar) {
   if (keptForm) keptForm.remove();
   const cats = S.settings.categories || [];
   const active0 = document.activeElement;
-  const focusId = active0 && ['fuText', 'fuDate', 'fuPeopleEtc', 'noteText'].includes(active0.id) ? active0.id : '';
-  const caret = ['fuText', 'fuPeopleEtc', 'noteText'].includes(focusId) ? [active0.selectionStart, active0.selectionEnd] : null;
+  const focusId = active0 && ['fuText', 'fuDate', 'fuPeopleEtc', 'noteText', 'feText', 'fePeople'].includes(active0.id) ? active0.id : '';
+  const caret = ['fuText', 'fuPeopleEtc', 'noteText', 'feText', 'fePeople'].includes(focusId) ? [active0.selectionStart, active0.selectionEnd] : null;
   const listHTML = `
     ${f.quick ? `<div class="filter-sum">바로 보기: <b>${QUICK_LABEL[f.quick]}</b> ${list.length}건<button data-act="clearQuick">해제</button></div>` : ''}
     ${listBlock(list, selId, '조건에 맞는 기록이 없습니다.')}`;
@@ -850,6 +850,13 @@ function renderDetail(el, r, wide, editing) {
   const draftTargets = (draft.targets || []).filter((t) => fuTargets.includes(t));
   const memberNames = [...new Set(S.members.map((m) => (m.name || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const fuPeople = (x) => (Array.isArray(x.people) && x.people.length ? x.people.join(', ') : (x.byName || nameOf(x.by)));
+  const fe = S.fuEdit && S.fuEdit.rec === r.id ? S.fuEdit : null;
+  const fuItem = (x) => (editable && fe && fe.fu === x.id
+    ? `<li class="fu-edit"><div class="t-head"><b>F/up 수정</b>${fuTargetsOf(x).map((t) => `<span class="tg ok">${esc(t)}</span>`).join('')}</div>
+        <div class="fe-row"><input class="input" type="date" id="feDate" value="${esc(fe.date)}" aria-label="소통 날짜"><input class="input" id="fePeople" value="${esc(fe.people)}" placeholder="소통한 인원 (여러 명은 쉼표로 구분)" maxlength="300" aria-label="소통한 인원"></div>
+        <textarea class="input" id="feText" maxlength="5000" aria-label="소통 내용">${esc(fe.text)}</textarea>
+        <div class="fe-actions"><button class="btn sm" data-act="cancelFuEdit">취소</button><button class="btn sm primary" data-act="saveFuEdit" data-id="${r.id}" data-fu="${esc(x.id)}">저장</button></div></li>`
+    : `<li><div class="t-head"><b>${fullDate(x.date)}</b>${fuTargetsOf(x).map((t) => `<span class="tg ok">${esc(t)}</span>`).join('')}${editable ? `<span class="t-btns"><button class="edit" data-act="editFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="이 F/up 내역 수정">수정</button><button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button></span>` : ''}</div><div class="t-who">소통한 인원: ${esc(fuPeople(x))}</div><div class="t-text">${esc(x.text)}</div></li>`);
   const fuBlock = `<div class="card">
       ${r.targets.length ? `<div class="tg-line"><span class="k">소통 대상 ${r.targets.length - pending.length}/${r.targets.length}</span><span class="tgs">${targetCells(r)}</span></div>` : ''}
       ${editable ? `<div class="fu-form">
@@ -866,7 +873,7 @@ function renderDetail(el, r, wide, editing) {
         <textarea class="input" id="fuText" placeholder="소통 내용을 적어 주세요" aria-label="소통 내용">${esc(draft.text)}</textarea>
         <button class="btn primary" data-act="addFu" data-id="${r.id}">F/up 추가</button>
       </div>` : ''}
-      ${fus.length ? `<ul class="timeline">${fus.map((x) => `<li><div class="t-head"><b>${fullDate(x.date)}</b>${fuTargetsOf(x).map((t) => `<span class="tg ok">${esc(t)}</span>`).join('')}${editable ? `<button class="del" data-act="delFu" data-id="${r.id}" data-fu="${esc(x.id)}" title="삭제">×</button>` : ''}</div><div class="t-who">소통한 인원: ${esc(fuPeople(x))}</div><div class="t-text">${esc(x.text)}</div></li>`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
+      ${fus.length ? `<ul class="timeline">${fus.map((x) => `${fuItem(x)}`).join('')}</ul>` : `<div class="empty" style="padding-bottom:6px">아직 F/up 내역이 없습니다.</div>`}
     </div>`;
   const noteVal = draft.note !== null && draft.note !== undefined ? draft.note : (r.note || '');
   const noteBlock = editable
@@ -1265,6 +1272,43 @@ const actions = {
     } catch (e) { toast(saveErrorText(e), true); }
     if (el.isConnected) el.disabled = false;
   },
+  editFu(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    const f = r && (r.followups || []).find((x) => x.id === el.dataset.fu); if (!f) return;
+    syncDraft();
+    const people = Array.isArray(f.people) && f.people.length ? f.people.join(', ') : (f.byName || nameOf(f.by));
+    S.fuEdit = { rec: r.id, fu: f.id, date: f.date || today(), people, text: f.text || '' };
+    route(true);
+    const t = $('#feText'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+  },
+  cancelFuEdit() { syncDraft(); S.fuEdit = null; route(true); },
+  async saveFuEdit(el) {
+    const r = S.records.find((x) => x.id === el.dataset.id);
+    const fe = S.fuEdit; if (!r || !fe || fe.fu !== el.dataset.fu) return;
+    const text = fe.text.trim(); const date = fe.date || today();
+    const people = [...new Set(splitNames(fe.people))].slice(0, 20);
+    if (!people.length) { toast('소통한 인원을 적어 주세요.', true); return; }
+    if (!text) { toast('소통 내용을 적어 주세요.', true); return; }
+    const old = (r.followups || []).find((x) => x.id === fe.fu);
+    if (old && old.text === text && old.date === date && (old.people || []).join(',') === people.join(',')) { S.fuEdit = null; route(true); toast('바뀐 내용이 없습니다.'); return; }
+    let found = false;
+    // 저장소의 최신 F/up 목록에서 해당 건만 바꿉니다(다른 사람이 방금 추가한 F/up을 덮어쓰지 않음).
+    const merge = (raw) => {
+      const cur = normRec(raw);
+      found = cur.followups.some((x) => x.id === fe.fu);
+      return { followups: cur.followups.map((x) => (x.id === fe.fu ? { ...x, date, people, text: text.slice(0, 5000), editedBy: S.me.email, editedAt: new Date().toISOString() } : x)) };
+    };
+    el.disabled = true;
+    try {
+      syncDraft();
+      await S.db.mergeRecord(r.id, merge, isPriv(r));
+      S.fuEdit = null; route(true);
+      if (!found) { toast('다른 사람이 이 F/up 내역을 삭제하여 수정하지 못했습니다.', true); return; }
+      S.db.addLog(r.id, 'followup', `F/up 수정(${shortDate(date)}): ${text.slice(0, 80)}`, isPriv(r)).catch(() => {});
+      toast('F/up 내역을 수정했습니다.');
+    } catch (e) { toast(saveErrorText(e), true); }
+    if (el.isConnected) el.disabled = false;
+  },
   async delFu(el) {
     const r = S.records.find((x) => x.id === el.dataset.id);
     const f = (r.followups || []).find((x) => x.id === el.dataset.fu);
@@ -1423,6 +1467,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   if (['fuText', 'fuDate', 'fuPeopleEtc', 'noteText'].includes(e.target.id)) syncDraft();
+  if (S.fuEdit && ['feDate', 'fePeople', 'feText'].includes(e.target.id)) S.fuEdit[{ feDate: 'date', fePeople: 'people', feText: 'text' }[e.target.id]] = e.target.value;
 });
 document.addEventListener('change', (e) => { if (e.target.id === 'fuDate') syncDraft(); });
 // 작성 중인 F/up과 비고를 기억해 두어, 다른 사람의 수정으로 화면이 다시 그려져도 내용이 사라지지 않게 합니다.
