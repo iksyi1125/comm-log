@@ -214,6 +214,26 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
         { delete: nameOf(recCol(!toPriv), id), currentDocument: { updateTime: d.updateTime } },
       ]);
       local('records', (l) => l.map((r) => { if (r.id !== id) return r; const n = { ...r }; if (toPriv) n.scope = 'private'; else delete n.scope; return n; }));
+      return toPriv ? this.moveLogs([id]) : true;
+    },
+    // 전용 기록의 이력 중 전체 공개 쪽에 남아 있는 것을 전용 이력으로 옮깁니다. 모두 옮겼으면 true.
+    async moveLogs(ids) {
+      try {
+        for (let i = 0; i < ids.length; i += 30) {
+          const rows = check((await call([{ method: 'POST', path: ':runQuery', body: { structuredQuery: {
+            from: [{ collectionId: 'logs' }],
+            where: { fieldFilter: { field: { fieldPath: 'recordId' }, op: 'IN', value: { arrayValue: { values: ids.slice(i, i + 30).map((x) => ({ stringValue: x })) } } } },
+          } } }]))[0]);
+          const docs = (Array.isArray(rows) ? rows : []).filter((x) => x.document).map((x) => x.document);
+          for (let j = 0; j < docs.length; j += 100) {
+            await commit(docs.slice(j, j + 100).flatMap((d) => [
+              { update: { name: nameOf('logs_private', idOf(d.name)), fields: d.fields }, currentDocument: { exists: false } },
+              { delete: d.name },
+            ]));
+          }
+        }
+        return true;
+      } catch (e) { console.warn(e); return false; }
     },
     async updateRecord(id, patch, priv) {
       const me = meEmail();

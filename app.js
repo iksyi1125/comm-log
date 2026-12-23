@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.1';
+const APP_VERSION = '2026.12.23.2';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -169,6 +169,21 @@ async function createFirebaseDB() {
         tx.set(dst, { ...s.data(), ...meta() });
         tx.delete(src);
       });
+      // 전용으로 바꾼 기록은 변경 이력도 전용 이력으로 옮깁니다. 전체 공개로 되돌릴 때에는 옮기지 않습니다.
+      return toPriv ? api.moveLogs([id]) : true;
+    },
+    // 전용 기록의 이력 중 전체 공개 쪽에 남아 있는 것을 전용 이력으로 옮깁니다. 모두 옮겼으면 true.
+    async moveLogs(ids) {
+      try {
+        for (let i = 0; i < ids.length; i += 30) {
+          const snap = await fb.getDocs(fb.query(fb.collection(db, 'logs'), fb.where('recordId', 'in', ids.slice(i, i + 30))));
+          for (let j = 0; j < snap.docs.length; j += 200) {
+            const part = snap.docs.slice(j, j + 200);
+            await fb.runTransaction(db, async (tx) => { part.forEach((d) => { tx.set(fb.doc(db, 'logs_private', d.id), d.data()); tx.delete(d.ref); }); });
+          }
+        }
+        return true;
+      } catch (e) { console.warn(e); return false; }
     },
     // 저장 직전에 저장소의 최신 기록을 다시 읽어서 fn(최신 기록)이 돌려준 항목만 고칩니다.
     // 읽은 뒤에 다른 사람이 같은 기록을 고쳤으면 자동으로 다시 읽어서 재시도합니다(트랜잭션).
@@ -223,7 +238,7 @@ async function createFirebaseDB() {
   const forceRelay = params.has('relay');
   const relay = MAIL_ENDPOINT ? createRelayDB({ endpoint: MAIL_ENDPOINT, projectId: cfg.projectId, getToken: () => api.getIdToken(), getMe: () => S.me }) : null;
   const direct = {};
-  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'moveRecord', 'mergeRecord', 'mergeSettings', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
+  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'moveRecord', 'moveLogs', 'mergeRecord', 'mergeSettings', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
     direct[k] = api[k];
     api[k] = (...a) => (api.mode === 'relay' ? relay[k](...a) : direct[k](...a));
   }
@@ -315,7 +330,8 @@ function createDemoDB() {
       if (r) Object.assign(r, patch, { updatedBy: S.me.email, updatedAt: now() });
       save();
     },
-    async moveRecord(id, toPriv) { const r = data.records.find((x) => x.id === id); if (r) { if (toPriv) r.scope = 'private'; else delete r.scope; } save(); },
+    async moveRecord(id, toPriv) { const r = data.records.find((x) => x.id === id); if (r) { if (toPriv) r.scope = 'private'; else delete r.scope; } save(); return true; },
+    async moveLogs() { return true; },
     async mergeRecord(id, fn) { const r = data.records.find((x) => x.id === id); const patch = r ? fn({ ...r }) : null; if (patch) await this.updateRecord(id, patch); return patch; },
     async mergeSettings(fn) { const s = fn({ categories: data.settings.categories || [] }); if (s) await this.saveSettings(s); return s; },
     async deleteRecord(id) { data.records = data.records.filter((x) => x.id !== id); save(); },
@@ -367,7 +383,7 @@ function seedDemo() {
 const S = {
   db: null, user: null, me: null,
   records: [], members: [], settings: { categories: [] },
-  loaded: false, sync: 'connecting', relay: false, relayBusy: false,
+  loaded: false, sync: 'connecting', relay: false, relayBusy: false, ovScope: 'all',
   filters: { q: '', status: 'open', cat: '', origin: '', scope: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
   draft: { id: '', text: '', date: '', targets: [], people: [], etc: '', note: null }, histOpen: '',
@@ -582,9 +598,15 @@ function statTable(head, rows, emptyText) {
 
 function renderOverview(view) {
   view.dataset.view = 'overview';
-  const all = S.records;
-  const open = openRecs(); const over = overdueRecs(); const soon = soonRecs();
+  // 관리자와 조합담당자는 전체 공개 기록과 담당자 전용 기록의 통계를 스위치로 나누어 봅니다.
+  // 그 밖의 등급에게는 스위치가 없고, 받아 온 기록(전체 공개)만으로 통계를 냅니다.
+  const sc = canPrivate() ? (S.ovScope === 'private' ? 'private' : 'all') : '';
+  const all = sc ? S.records.filter((r) => (isPriv(r) ? 'private' : 'all') === sc) : S.records;
+  const active = () => all.filter((r) => !r.archived);
   const t = today(); const month = t.slice(0, 7);
+  const open = active().filter((r) => r.status !== 'done');
+  const over = open.filter((r) => r.dueDate && r.dueDate < t).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const soon = open.filter((r) => r.dueDate && r.dueDate >= t && daysBetween(t, r.dueDate) <= SOON_DAYS);
   const doneMonth = active().filter((r) => r.status === 'done' && (r.completedAt || '').startsWith(month));
   const d = new Date();
 
@@ -628,7 +650,7 @@ function renderOverview(view) {
   const byCat = [...catAll.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => ({ label: k === '미입력' ? '미분류' : k, n, extra: [{ v: catOpen.get(k) || 0 }] }));
   view.innerHTML = `
     ${demoBar()}
-    <div class="ov-date">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 기준 현황</div>
+    <div class="ov-head"><div class="ov-date">${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 기준 현황</div>${sc ? `<div class="seg" id="ovScope">${['all', 'private'].map((k) => `<button data-act="ovScope" data-v="${k}" class="${sc === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div>` : ''}</div>
     <div class="og-panels">${originPanel('in')}${originPanel('out')}</div>
     <div class="kpis">
       <div class="kpi"><span class="k">전체 기록</span><span class="v">${active().length}<small>건</small></span></div>
@@ -942,7 +964,8 @@ async function saveForm(rec) {
       if (changed.includes('status')) patch.completedAt = data.status === 'done' ? today() : '';
       const moved = priv !== isPriv(rec);
       if (moved) {
-        await S.db.moveRecord(rec.id, priv);
+        const logsOk = await S.db.moveRecord(rec.id, priv);
+        if (!logsOk) toast('공개 범위는 바꿨지만 변경 이력을 전용 쪽으로 옮기지 못했습니다. 보안 규칙이 최신인지 확인해 주세요.', true);
         S.db.addLog(rec.id, 'scope', `공개 범위: ${SCOPE[isPriv(rec) ? 'private' : 'all']} → ${SCOPE[priv ? 'private' : 'all']}`, true).catch(() => {});
       }
       if (changed.length) await S.db.updateRecord(rec.id, patch, priv);
@@ -1089,10 +1112,13 @@ const actions = {
       if (!S.meeting && document.fullscreenElement) document.exitFullscreen?.();
     } catch (e) { /* 전체 화면을 지원하지 않는 경우 무시 */ }
   },
+  ovScope(el) { S.ovScope = el.dataset.v; route(true); },
   quick(el) {
     const q = el.dataset.q;
     if (q === 'alert' && !overdueRecs().length && !soonRecs().length) { toast('납기가 지났거나 임박한 기록이 없습니다.'); return; }
-    Object.assign(S.filters, { quick: '', status: 'open', cat: '', origin: el.dataset.o || '', q: '', archived: false });
+    // 개요의 현황 칸에서 넘어갈 때에는 개요에서 보던 공개 범위를 그대로 이어서 보여 줍니다.
+    const fromOv = el.closest('[data-view=overview]') && canPrivate();
+    Object.assign(S.filters, { quick: '', status: 'open', cat: '', origin: el.dataset.o || '', scope: fromOv ? (S.ovScope === 'private' ? 'private' : 'all') : '', q: '', archived: false });
     if (q === 'over' || q === 'soon' || q === 'alert') Object.assign(S.filters, { quick: q, sort: 'due' });
     if (q === 'donemonth') Object.assign(S.filters, { quick: q, status: 'all' });
     if (q === 'done') Object.assign(S.filters, { status: 'done', sort: 'date' });
@@ -1543,6 +1569,8 @@ function startData() {
     const r0 = parseRoute();
     if (first || (r0.name !== 'new' && r0.name !== 'edit')) route(true); else updateChrome();
     checkAlerts();
+    // 이전에 전용으로 바꾼 기록의 이력이 전체 공개 쪽에 남아 있으면 한 번 정리합니다.
+    if (first && canPrivate()) { const ids = S.records.filter(isPriv).map((r) => r.id); if (ids.length) S.db.moveLogs(ids).catch(() => {}); }
   }, onErr, canPrivate());
   S.db.subMembers((ms) => {
     S.members = ms;

@@ -418,6 +418,9 @@ html, body, .page{ overscroll-behavior-y:contain; }
 .d-hero .tag.og.og-in{ background:#fff; color:var(--ink); border-color:#fff; }
 
 /* 구분별 현황 */
+.ov-head{ display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 8px; min-height:26px; }
+.ov-head .ov-date{ margin:0; }
+.ov-head .seg button{ font-size:12px; padding:5px 12px; }
 .ov-date{ font-size:12px; font-weight:700; color:var(--text-3); margin:0 0 8px; }
 .og-panels{ display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:13px; }
 .og-panels .summary{ margin-bottom:0; }
