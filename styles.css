@@ -405,6 +405,31 @@ html, body, .page{ overscroll-behavior-y:contain; }
   .form-wrap .form-actions{ position:static; background:none; padding:14px 0 0; margin-top:16px; border-top:1px solid var(--line); }
   .form-wrap .form-actions .btn-row{ justify-content:flex-end; }
   .form-wrap .form-actions .btn{ flex:none; min-width:120px; }
+  /* PC: 기록 화면의 왼쪽 틀 안에서 그대로 수정 */
+  .detail.wide .w-head{ min-height:34px; margin-bottom:8px; }
+  .detail.wide .w-head .eyebrow{ margin:0 2px; }
+  .detail.wide .info-row{ min-height:44px; }
+  .detail.wide .info-row.top{ align-items:flex-start; }
+  .detail.wide .info-row.top .k{ padding-top:3px; }
+  .detail.wide .info-row .body-text{ font-weight:500; }
+  .detail.wide .w-off{ opacity:.38; filter:grayscale(1); pointer-events:none; user-select:none; }
+  .form-wrap.inline{ padding:0; background:none; }
+  .form-wrap.inline .f-cols{ display:block; background:#fff; border:1px solid var(--accent); border-radius:var(--r-md); padding:4px 14px; }
+  .form-wrap.inline .f-col{ display:block; }
+  .form-wrap.inline .f-col + .f-col{ border-left:0; padding-left:0; border-top:1px dashed #efe8dc; }
+  .form-wrap.inline .f-sec, .form-wrap.inline .hint{ display:none; }
+  .form-wrap.inline .field{ display:grid; grid-template-columns:84px minmax(0,1fr); align-items:center; margin:0; padding:6px 0; min-height:44px; border-bottom:1px dashed #efe8dc; }
+  .form-wrap.inline .f-col .field:last-child{ border-bottom:0; }
+  .form-wrap.inline .field > label, .form-wrap.inline .field > .lbl{ grid-column:1; grid-row:1 / span 6; align-self:start; margin:0; padding-top:9px; font-size:12px; }
+  .form-wrap.inline .field > .lbl small{ display:none; }
+  .form-wrap.inline .field > :not(label):not(.lbl){ grid-column:2; }
+  .form-wrap.inline .field .input{ padding-top:7px; padding-bottom:7px; font-size:14px; }
+  .form-wrap.inline .field:has(#f-content){ display:grid; flex:none; }
+  .form-wrap.inline #f-content{ min-height:96px; }
+  .form-wrap.inline .tg-group{ margin-bottom:4px; }
+  .form-wrap.inline .field .seg{ margin-bottom:0; }
+  .form-wrap.inline .field{ grid-auto-rows:min-content; }
+  .form-wrap.inline .form-actions{ margin-top:10px; padding-top:0; border-top:0; margin-bottom:13px; }
   .w-head{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }
   .w-head .sp{ flex:1; }
   .w-grid{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; align-items:start; }

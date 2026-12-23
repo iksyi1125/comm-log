@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.4';
+const APP_VERSION = '2026.12.23.5';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -787,9 +787,12 @@ function renderRecords(view, selId, keepToolbar) {
     host.innerHTML = ''; document.body.style.overflow = '';
     const inline = $('#inlineDetail');
     if (sel && inline) {
-      if (!editing) renderDetail(inline, sel, true);
-      else if (keptForm) inline.replaceChildren(keptForm);
-      else renderForm(inline, sel, true);
+      renderDetail(inline, sel, true, editing);
+      if (editing) {
+        const slot = $('#editSlot', inline) || inline;
+        if (keptForm) slot.replaceChildren(keptForm);
+        else renderForm(slot, sel, true);
+      }
     }
   } else if (selId && sel) {
     let page = $('.page', host);
@@ -805,7 +808,7 @@ function renderRecords(view, selId, keepToolbar) {
 }
 
 const newDraft = (r) => ({ id: r ? r.id : '', text: '', date: today(), targets: [], people: [], etc: '', note: null });
-function renderDetail(el, r, wide) {
+function renderDetail(el, r, wide, editing) {
   // 다시 그려도 작성 중인 F/up 내용은 유지합니다.
   const draft = S.draft.id === r.id ? S.draft : newDraft(r);
   const histOpen = S.histOpen === r.id;
@@ -859,11 +862,31 @@ function renderDetail(el, r, wide) {
   const foot = `<div class="d-foot">등록 ${esc(nameOf(r.createdBy))} · ${stamp(r.createdAt)}${wide ? ' / ' : '<br>'}최종 수정 ${esc(nameOf(r.updatedBy))} · ${stamp(r.updatedAt)}</div>`;
 
   if (wide) {
-    el.innerHTML = `<div class="detail wide">
-      <div class="w-head">${statusSeg}${r.archived ? '<span class="tag">보관됨</span>' : ''}<span class="sp"></span>${actions}<button class="btn sm" data-go="#/records">접기</button></div>
+    const none = (t) => `<span style="color:var(--text-4)">${t}</span>`;
+    const row = (k, v, cls) => `<div class="info-row ${cls || ''}"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+    const infoWide = `<div class="info-box">
+      ${row('소통일', fullDate(r.date))}
+      ${row('대상자', targetCells(r) || none('미입력'), 'tgs-row')}
+      ${row('요지', `<b>${esc(r.title)}</b>`)}
+      ${row('상세 내용', r.content ? `<div class="body-text">${esc(r.content)}</div>` : none('없음'), 'top')}
+      ${row('구분', ORIGIN[og(r)])}
+      ${canPrivate() ? row('공개 범위', SCOPE[isPriv(r) ? 'private' : 'all']) : ''}
+      ${row('카테고리', r.category ? esc(r.category) : none('없음'))}
+      ${row('납기일', r.dueDate ? `${fullDate(r.dueDate)} ${due ? `<span class="due ${due.cls}">${due.text}</span>` : ''}` : none('없음'))}
+      ${row('F/up 담당', esc(r.owner) || none('미정'))}
+      ${row('중요도', `<span class="${r.priority === 'high' ? 'pri-high' : ''}">${PRIORITY[r.priority || 'normal']}</span>`)}
+      ${row('상태', statusSeg || `<span class="st st-${r.status}">${STATUS[r.status]?.label}</span>`)}
+      ${r.completedAt ? row('완료일', fullDate(r.completedAt)) : ''}
+    </div>`;
+    const off = editing ? 'class="w-off" inert' : '';
+    el.innerHTML = `<div class="detail wide ${editing ? 'editing' : ''}">
       <div class="w-grid">
-        <div><div class="eyebrow">내용</div><div class="card"><div class="body-text">${r.content ? esc(r.content) : '<span style="color:var(--text-4)">상세 내용이 없습니다.</span>'}</div></div>${info}${noteBlock}${hist}${foot}</div>
-        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}</div>
+        <div>
+          <div class="w-head"><span class="eyebrow">${editing ? '기록 수정' : '기록 내용'}</span>${r.archived ? '<span class="tag">보관됨</span>' : ''}<span class="sp"></span>${editing ? '' : `${actions}<button class="btn sm" data-go="#/records">접기</button>`}</div>
+          ${editing ? '<div id="editSlot"></div>' : infoWide}
+          <div ${off}>${noteBlock}${hist}${foot}</div>
+        </div>
+        <div ${off}><div class="w-head"><span class="eyebrow">F/UP 내역 · ${fus.length}건</span></div>${fuBlock}</div>
       </div></div>`;
   } else {
     el.innerHTML = `
@@ -912,7 +935,6 @@ function renderForm(view, rec, inline) {
   const ownerEtc = !!r.owner && !ownerNames.includes(r.owner);
   view.innerHTML = `
     <form id="recForm" class="form-wrap ${inline ? 'inline' : ''}" data-id="${rec ? esc(rec.id) : ''}" autocomplete="off">
-      ${inline ? '<div class="inline-title">기록 수정</div>' : ''}
       ${inline ? '' : demoBar()}
       <div class="f-cols">
       <div class="f-col">
