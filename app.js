@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.23.3';
+const APP_VERSION = '2026.12.23.4';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -862,8 +862,8 @@ function renderDetail(el, r, wide) {
     el.innerHTML = `<div class="detail wide">
       <div class="w-head">${statusSeg}${r.archived ? '<span class="tag">보관됨</span>' : ''}<span class="sp"></span>${actions}<button class="btn sm" data-go="#/records">접기</button></div>
       <div class="w-grid">
-        <div><div class="eyebrow">내용</div><div class="card"><div class="body-text">${r.content ? esc(r.content) : '<span style="color:var(--text-4)">상세 내용이 없습니다.</span>'}</div></div>${info}${hist}${foot}</div>
-        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}${noteBlock}</div>
+        <div><div class="eyebrow">내용</div><div class="card"><div class="body-text">${r.content ? esc(r.content) : '<span style="color:var(--text-4)">상세 내용이 없습니다.</span>'}</div></div>${info}${noteBlock}${hist}${foot}</div>
+        <div><div class="eyebrow">F/UP 내역 · ${fus.length}건</div>${fuBlock}</div>
       </div></div>`;
   } else {
     el.innerHTML = `
@@ -914,15 +914,21 @@ function renderForm(view, rec, inline) {
     <form id="recForm" class="form-wrap ${inline ? 'inline' : ''}" data-id="${rec ? esc(rec.id) : ''}" autocomplete="off">
       ${inline ? '<div class="inline-title">기록 수정</div>' : ''}
       ${inline ? '' : demoBar()}
-      <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
-      <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
-      ${canPrivate() ? `<div class="field"><span class="lbl">공개 범위</span><div class="seg full" id="scSeg">${['all', 'private'].map((k) => `<button type="button" data-act="pickSeg" data-name="scope" data-v="${k}" class="${(isPriv(rec) ? 'private' : 'all') === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div><input type="hidden" name="scope" value="${isPriv(rec) ? 'private' : 'all'}"><div class="hint" style="margin-top:6px">담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.</div></div>` : ''}
+      <div class="f-cols">
+      <div class="f-col">
+        <div class="f-sec">소통 내용</div>
+      <div class="field f-date"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
       <div class="field"><span class="lbl">대상자 <small>여러 명 선택 가능</small></span>
         ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = targetName(g.site, x); return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
         <div class="tg-group"><span class="site">기타</span><input class="input" id="f-target-etc" value="${esc(etcTargets.join(', '))}" placeholder="직접 입력 (여러 명은 쉼표로 구분)" maxlength="150"></div>
       </div>
       <div class="field"><label for="f-title">요지 <span class="req">*</span></label><input class="input" id="f-title" name="title" value="${esc(r.title)}" placeholder="한 줄로 요약해 주세요" maxlength="200" required></div>
       <div class="field"><label for="f-content">상세 내용</label><textarea class="input" id="f-content" name="content" placeholder="전달받은 내용, 요청 사항 등을 적어 주세요" maxlength="20000">${esc(r.content)}</textarea></div>
+      </div>
+      <div class="f-col">
+        <div class="f-sec">분류 · 관리</div>
+      <div class="field f-origin"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
+      ${canPrivate() ? `<div class="field f-scope"><span class="lbl">공개 범위</span><div class="seg full" id="scSeg">${['all', 'private'].map((k) => `<button type="button" data-act="pickSeg" data-name="scope" data-v="${k}" class="${(isPriv(rec) ? 'private' : 'all') === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div><input type="hidden" name="scope" value="${isPriv(rec) ? 'private' : 'all'}"><div class="hint" style="margin-top:6px">담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.</div></div>` : ''}
       <div class="field"><span class="lbl">카테고리</span>
         ${catList.length ? `<div class="chips" id="catChips"><button type="button" class="chip ${!r.category ? 'on' : ''}" data-act="pickCat" data-v="">없음</button>${catList.map((c) => `<button type="button" class="chip ${r.category === c ? 'on' : ''}" data-act="pickCat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : `<div class="hint" style="margin-top:0">${isAdmin() ? '설정 › 카테고리에서 항목을 추가하면 여기에서 고를 수 있습니다.' : '관리자가 카테고리를 정하면 여기에서 고를 수 있습니다.'}</div>`}
         <input type="hidden" name="category" value="${esc(r.category)}">
@@ -939,6 +945,8 @@ function renderForm(view, rec, inline) {
       </div>
       <div class="field"><span class="lbl">중요도</span><div class="seg full" id="priSeg">${['high', 'normal', 'low'].map((k) => `<button type="button" data-act="pickSeg" data-name="priority" data-v="${k}" class="${(r.priority || 'normal') === k ? 'on' : ''}">${PRIORITY[k]}</button>`).join('')}</div><input type="hidden" name="priority" value="${esc(r.priority || 'normal')}"></div>
       <div class="field"><span class="lbl">상태</span><div class="seg full" id="stSeg">${STATUS_KEYS.map((k) => `<button type="button" data-act="pickSeg" data-name="status" data-v="${k}" class="${r.status === k ? 'on' : ''}">${STATUS[k].label}</button>`).join('')}</div><input type="hidden" name="status" value="${esc(r.status)}"></div>
+      </div>
+      </div>
       <div class="form-actions"><div class="btn-row">
         <button type="button" class="btn" data-act="cancelForm">취소</button>
         <button type="submit" class="btn primary grow" id="saveBtn">${rec ? '수정 저장' : '저장'}</button>
