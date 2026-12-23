@@ -2,7 +2,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { MAIL_ENDPOINT } from './mail-config.js';
 import { createRelayDB, probeDirect } from './relay.js';
 
-const APP_VERSION = '2026.12.22.6';
+const APP_VERSION = '2026.12.23.1';
 const STATUS = {
   progress: { label: '진행 중' },
   hold: { label: '보류' },
@@ -12,9 +12,12 @@ const STATUS_KEYS = ['progress', 'hold', 'done'];
 // 구분: 조합 요청(in)과 노경 필요(out). 값이 없는 기존 기록은 조합 요청으로 봅니다.
 const ORIGIN = { in: '조합 요청', out: '노경 필요' };
 const og = (r) => (r && r.origin === 'out' ? 'out' : 'in');
-const originTag = (r) => `<span class="tag og og-${og(r)}">${ORIGIN[og(r)]}</span>`;
+const originTag = (r) => `<span class="tag og og-${og(r)}">${ORIGIN[og(r)]}</span>${isPriv(r) ? ` <span class="tag sc">${SCOPE.private}</span>` : ''}`;
 const PRIORITY = { high: '높음', normal: '보통', low: '낮음' };
-const ROLE = { admin: '관리자', editor: '편집자', viewer: '열람자' };
+const ROLE = { admin: '관리자', liaison: '조합담당자', editor: '편집자', viewer: '열람자' };
+// 공개 범위: 담당자 전용 기록은 별도의 저장 공간(records_private)에 있으며 관리자와 조합담당자만 읽을 수 있습니다.
+const SCOPE = { all: '전체 공개', private: '담당자 전용' };
+const isPriv = (r) => !!r && r.scope === 'private';
 const SOON_DAYS = 7;
 // 대상자: 사업장별 직책. 기록의 channel 항목에 "위원장, 구미 사무장"처럼 쉼표로 이어서 저장합니다.
 // 한 사람뿐인 직책(위원장, 사무국장, 지부장)은 사업장 이름을 붙이지 않고, 두 사업장에 모두 있는 직책은 사업장 이름을 붙여 구분합니다.
@@ -106,6 +109,7 @@ async function createFirebaseDB() {
     fb.connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
   const unsubs = [];
+  const recCol = (priv) => (priv ? 'records_private' : 'records');
   const meta = () => ({ updatedBy: S.me.email, updatedAt: fb.serverTimestamp() });
   const api = {
     kind: 'firebase',
@@ -130,12 +134,19 @@ async function createFirebaseDB() {
       const s = await fb.getDoc(fb.doc(db, 'members', email));
       return s.exists() ? { email, ...s.data() } : null;
     },
-    subRecords(cb, err) {
-      unsubs.push(fb.onSnapshot(fb.collection(db, 'records'), { includeMetadataChanges: true }, (snap) => {
-        cb(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })), {
-          fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites,
-        });
-      }, err));
+    // withPriv: 관리자와 조합담당자는 담당자 전용 기록도 함께 받습니다. 그 밖의 등급은 전용 기록을 요청하지 않습니다.
+    subRecords(cb, err, withPriv) {
+      let pub = null; let prv = withPriv ? null : [];
+      let m1 = { fromCache: false, pending: false }; let m2 = { fromCache: false, pending: false };
+      const emit = () => { if (pub && prv) cb([...pub, ...prv], { fromCache: m1.fromCache || m2.fromCache, pending: m1.pending || m2.pending }); };
+      const rows = (snap, extra) => snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }), ...extra }));
+      const metaOf = (snap) => ({ fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites });
+      unsubs.push(fb.onSnapshot(fb.collection(db, 'records'), { includeMetadataChanges: true }, (snap) => { pub = rows(snap, {}); m1 = metaOf(snap); emit(); }, err));
+      if (withPriv) {
+        unsubs.push(fb.onSnapshot(fb.collection(db, 'records_private'), { includeMetadataChanges: true }, (snap) => { prv = rows(snap, { scope: 'private' }); m2 = metaOf(snap); emit(); },
+          // 전용 기록을 읽지 못해도(등급이 바뀌었거나 보안 규칙이 아직 게시되지 않은 경우) 전체 공개 기록은 그대로 보여 줍니다.
+          (e) => { console.warn(e); prv = []; m2 = { fromCache: false, pending: false }; emit(); }));
+      }
     },
     subMembers(cb, err) {
       unsubs.push(fb.onSnapshot(fb.collection(db, 'members'), (snap) => cb(snap.docs.map((d) => ({ email: d.id, ...d.data() }))), err));
@@ -143,17 +154,27 @@ async function createFirebaseDB() {
     subSettings(cb, err) {
       unsubs.push(fb.onSnapshot(fb.doc(db, 'config', 'settings'), (s) => cb(s.exists() ? s.data() : { categories: [] }), err));
     },
-    async addRecord(data) {
-      const ref = fb.doc(fb.collection(db, 'records'));
+    async addRecord(data, priv) {
+      const ref = fb.doc(fb.collection(db, recCol(priv)));
       await fb.setDoc(ref, { ...data, createdBy: S.me.email, createdAt: fb.serverTimestamp(), ...meta() });
       return ref.id;
     },
-    updateRecord(id, patch) { return fb.updateDoc(fb.doc(db, 'records', id), { ...patch, ...meta() }); },
+    updateRecord(id, patch, priv) { return fb.updateDoc(fb.doc(db, recCol(priv), id), { ...patch, ...meta() }); },
+    // 공개 범위 변경: 기록을 다른 쪽 저장 공간으로 옮깁니다(만들기와 지우기를 한 번에 처리).
+    async moveRecord(id, toPriv) {
+      const src = fb.doc(db, recCol(!toPriv), id); const dst = fb.doc(db, recCol(toPriv), id);
+      await fb.runTransaction(db, async (tx) => {
+        const s = await tx.get(src);
+        if (!s.exists()) throw Object.assign(new Error('not-found'), { code: 'not-found' });
+        tx.set(dst, { ...s.data(), ...meta() });
+        tx.delete(src);
+      });
+    },
     // 저장 직전에 저장소의 최신 기록을 다시 읽어서 fn(최신 기록)이 돌려준 항목만 고칩니다.
     // 읽은 뒤에 다른 사람이 같은 기록을 고쳤으면 자동으로 다시 읽어서 재시도합니다(트랜잭션).
     // 오프라인에서는 저장소를 읽을 수 없으므로 이 기기에 있는 내용을 기준으로 저장해 두었다가 연결되면 보냅니다.
-    async mergeRecord(id, fn) {
-      const ref = fb.doc(db, 'records', id);
+    async mergeRecord(id, fn, priv) {
+      const ref = fb.doc(db, recCol(priv), id);
       const offline = () => { const r = S.records.find((x) => x.id === id); const patch = r ? fn(r) : null; if (patch) fb.updateDoc(ref, { ...patch, ...meta() }).catch((e) => console.error(e)); return patch; };
       if (!navigator.onLine) return offline();
       try {
@@ -178,13 +199,16 @@ async function createFirebaseDB() {
         return data;
       });
     },
-    deleteRecord(id) { return fb.deleteDoc(fb.doc(db, 'records', id)); },
-    addLog(recordId, action, summary) {
-      return fb.addDoc(fb.collection(db, 'logs'), { recordId, action, summary: String(summary).slice(0, 1000), by: S.me.email, byName: (S.me.name || '').slice(0, 40), at: fb.serverTimestamp() });
+    deleteRecord(id, priv) { return fb.deleteDoc(fb.doc(db, recCol(priv), id)); },
+    addLog(recordId, action, summary, priv) {
+      return fb.addDoc(fb.collection(db, priv ? 'logs_private' : 'logs'), { recordId, action, summary: String(summary).slice(0, 1000), by: S.me.email, byName: (S.me.name || '').slice(0, 40), at: fb.serverTimestamp() });
     },
-    async getLogs(recordId) {
-      const snap = await fb.getDocs(fb.query(fb.collection(db, 'logs'), fb.where('recordId', '==', recordId)));
-      return snap.docs.map((d) => d.data({ serverTimestamps: 'estimate' }));
+    // withPriv: 공개 범위를 바꾼 기록은 이력이 양쪽에 나뉘어 있으므로, 전용 이력을 읽을 수 있는 등급은 둘 다 읽습니다.
+    async getLogs(recordId, withPriv) {
+      const read = async (c) => (await fb.getDocs(fb.query(fb.collection(db, c), fb.where('recordId', '==', recordId)))).docs.map((d) => d.data({ serverTimestamps: 'estimate' }));
+      const pub = await read('logs');
+      const prv = withPriv ? await read('logs_private').catch((e) => { console.warn(e); return []; }) : [];
+      return [...pub, ...prv];
     },
     setMember(email, { name, role, mail }) {
       return fb.setDoc(fb.doc(db, 'members', email), { name, role, ...(mail ? { mail } : {}), ...meta() });
@@ -199,7 +223,7 @@ async function createFirebaseDB() {
   const forceRelay = params.has('relay');
   const relay = MAIL_ENDPOINT ? createRelayDB({ endpoint: MAIL_ENDPOINT, projectId: cfg.projectId, getToken: () => api.getIdToken(), getMe: () => S.me }) : null;
   const direct = {};
-  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'mergeRecord', 'mergeSettings', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
+  for (const k of ['getMe', 'subRecords', 'subMembers', 'subSettings', 'addRecord', 'updateRecord', 'moveRecord', 'mergeRecord', 'mergeSettings', 'deleteRecord', 'addLog', 'getLogs', 'setMember', 'setMyMail', 'deleteMember', 'saveSettings']) {
     direct[k] = api[k];
     api[k] = (...a) => (api.mode === 'relay' ? relay[k](...a) : direct[k](...a));
   }
@@ -281,9 +305,9 @@ function createDemoDB() {
     subRecords(cb) { listeners.records.push(cb); cb(data.records.map((r) => ({ ...r })), { fromCache: false, pending: false }); },
     subMembers(cb) { listeners.members.push(cb); cb(data.members.map((m) => ({ ...m }))); },
     subSettings(cb) { listeners.settings.push(cb); cb({ ...data.settings }); },
-    async addRecord(rec) {
+    async addRecord(rec, priv) {
       const id = uid();
-      data.records.push({ id, ...rec, createdBy: S.me.email, createdAt: now(), updatedBy: S.me.email, updatedAt: now() });
+      data.records.push({ id, ...rec, ...(priv ? { scope: 'private' } : {}), createdBy: S.me.email, createdAt: now(), updatedBy: S.me.email, updatedAt: now() });
       save(); return id;
     },
     async updateRecord(id, patch) {
@@ -291,6 +315,7 @@ function createDemoDB() {
       if (r) Object.assign(r, patch, { updatedBy: S.me.email, updatedAt: now() });
       save();
     },
+    async moveRecord(id, toPriv) { const r = data.records.find((x) => x.id === id); if (r) { if (toPriv) r.scope = 'private'; else delete r.scope; } save(); },
     async mergeRecord(id, fn) { const r = data.records.find((x) => x.id === id); const patch = r ? fn({ ...r }) : null; if (patch) await this.updateRecord(id, patch); return patch; },
     async mergeSettings(fn) { const s = fn({ categories: data.settings.categories || [] }); if (s) await this.saveSettings(s); return s; },
     async deleteRecord(id) { data.records = data.records.filter((x) => x.id !== id); save(); },
@@ -343,11 +368,12 @@ const S = {
   db: null, user: null, me: null,
   records: [], members: [], settings: { categories: [] },
   loaded: false, sync: 'connecting', relay: false, relayBusy: false,
-  filters: { q: '', status: 'open', cat: '', origin: '', sort: 'due', archived: false, quick: '' },
+  filters: { q: '', status: 'open', cat: '', origin: '', scope: '', sort: 'due', archived: false, quick: '' },
   meeting: false, installEvt: null, notifiedThisSession: false,
   draft: { id: '', text: '', date: '', targets: [], people: [], etc: '', note: null }, histOpen: '',
 };
-const canEdit = () => S.me && ['admin', 'editor'].includes(S.me.role);
+const canEdit = () => S.me && ['admin', 'liaison', 'editor'].includes(S.me.role);
+const canPrivate = () => !!S.me && ['admin', 'liaison'].includes(S.me.role);
 const isAdmin = () => S.me && S.me.role === 'admin';
 const nameOf = (email) => (S.members.find((m) => m.email === email) || {}).name || (email ? email.split('@')[0] : '');
 
@@ -667,6 +693,7 @@ function filtered() {
   if (f.status === 'open') list = list.filter((r) => r.status !== 'done');
   else if (f.status !== 'all') list = list.filter((r) => r.status === f.status);
   if (f.origin) list = list.filter((r) => og(r) === f.origin);
+  if (f.scope && canPrivate()) list = list.filter((r) => (isPriv(r) ? 'private' : 'all') === f.scope);
   if (f.cat) list = list.filter((r) => (f.cat === '__none' ? !r.category : r.category === f.cat));
   if (f.q.trim()) {
     const q = f.q.trim().toLowerCase();
@@ -710,6 +737,7 @@ function renderRecords(view, selId, keepToolbar) {
         <div class="search">${ICON.search}<input class="input" id="q" type="search" placeholder="요지, 내용, 대상자, F/up 검색" value="${esc(f.q)}"></div>
         <div class="seg" id="statusSeg">${[['open', '미완료'], ['all', '전체'], ...STATUS_KEYS.map((k) => [k, STATUS[k].label])].map(([k, l]) => `<button data-act="status" data-v="${k}" class="${f.status === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         <div class="seg" id="originSeg">${[['', '전체 구분'], ['in', ORIGIN.in], ['out', ORIGIN.out]].map(([k, l]) => `<button data-act="origin" data-v="${k}" class="${f.origin === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${canPrivate() ? `<div class="seg" id="scopeSeg">${[['', '전체 범위'], ['all', SCOPE.all], ['private', SCOPE.private]].map(([k, l]) => `<button data-act="scope" data-v="${k}" class="${(f.scope || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
         ${cats.length ? `<div class="chips scroll"><button class="chip sub ${!f.cat ? 'on' : ''}" data-act="cat" data-v="">전체 분류</button>${cats.map((c) => `<button class="chip sub ${f.cat === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}<button class="chip sub ${f.cat === '__none' ? 'on' : ''}" data-act="cat" data-v="__none">미분류</button></div>` : ''}
         <div class="tool-row">
           <select class="input" id="sort"><option value="due">납기 빠른 순</option><option value="date">소통일 최신순</option><option value="updated">최근 수정순</option></select>
@@ -831,7 +859,7 @@ function renderDetail(el, r, wide) {
 async function loadHistory(id, el) {
   const ul = el.querySelector('#histList');
   try {
-    const logs = (await S.db.getLogs(id)).sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0));
+    const logs = (await S.db.getLogs(id, canPrivate())).sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0));
     ul.innerHTML = logs.length ? logs.map((l) => `<li><b>${esc(l.byName || nameOf(l.by))}</b> · ${stamp(l.at)}<br>${esc(l.summary)}</li>`).join('') : '<li>이력이 없습니다.</li>';
   } catch (e) { ul.innerHTML = '<li>이력을 불러오지 못했습니다.</li>'; }
 }
@@ -855,6 +883,7 @@ function renderForm(view, rec) {
       ${demoBar()}
       <div class="field"><span class="lbl">구분</span><div class="seg full" id="ogSeg">${['in', 'out'].map((k) => `<button type="button" data-act="pickSeg" data-name="origin" data-v="${k}" class="${og(r) === k ? 'on' : ''}">${ORIGIN[k]}</button>`).join('')}</div><input type="hidden" name="origin" value="${og(r)}"><div class="hint" style="margin-top:6px">조합 요청은 조합에서 소통을 요청한 건이고, 노경 필요는 우리 필요로 소통해야 하는 건입니다.</div></div>
       <div class="field"><label for="f-date">소통일 <span class="req">*</span></label><input class="input" type="date" id="f-date" name="date" value="${esc(r.date)}" required></div>
+      ${canPrivate() ? `<div class="field"><span class="lbl">공개 범위</span><div class="seg full" id="scSeg">${['all', 'private'].map((k) => `<button type="button" data-act="pickSeg" data-name="scope" data-v="${k}" class="${(isPriv(rec) ? 'private' : 'all') === k ? 'on' : ''}">${SCOPE[k]}</button>`).join('')}</div><input type="hidden" name="scope" value="${isPriv(rec) ? 'private' : 'all'}"><div class="hint" style="margin-top:6px">담당자 전용 기록은 관리자와 조합담당자에게만 보이며, 그 밖의 사람에게는 목록과 통계 어디에도 나타나지 않습니다.</div></div>` : ''}
       <div class="field"><span class="lbl">대상자 <small>여러 명 선택 가능</small></span>
         ${TARGET_GROUPS.map((g) => `<div class="tg-group"><span class="site">${g.site}</span><div class="chips">${g.roles.map((x) => { const v = targetName(g.site, x); return `<button type="button" class="chip ${rTargets.includes(v) ? 'on' : ''}" data-act="pickTarget" data-v="${v}">${x}</button>`; }).join('')}</div></div>`).join('')}
         <div class="tg-group"><span class="site">기타</span><input class="input" id="f-target-etc" value="${esc(etcTargets.join(', '))}" placeholder="직접 입력 (여러 명은 쉼표로 구분)" maxlength="150"></div>
@@ -900,6 +929,8 @@ async function saveForm(rec) {
   const origin = v.origin === 'out' ? 'out' : 'in';
   // 구분 값은 필요한 경우에만 저장합니다(조합 요청인 새 기록에는 넣지 않음).
   if (rec ? og(rec) !== origin || rec.origin : origin === 'out') data.origin = origin;
+  // 공개 범위는 관리자와 조합담당자만 정할 수 있습니다. 그 밖의 등급은 항상 전체 공개로 저장합니다.
+  const priv = canPrivate() ? v.scope === 'private' : isPriv(rec);
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
     if (rec) {
@@ -909,14 +940,19 @@ async function saveForm(rec) {
       const patch = {};
       for (const k of changed) patch[k] = data[k];
       if (changed.includes('status')) patch.completedAt = data.status === 'done' ? today() : '';
-      if (changed.length) await S.db.updateRecord(rec.id, patch);
-      if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => (k === 'origin' ? '구분' : FIELD_LABEL[k])).join(', ')}`).catch(() => {});
-      toast(changed.length ? '수정했습니다.' : '바뀐 내용이 없습니다.');
+      const moved = priv !== isPriv(rec);
+      if (moved) {
+        await S.db.moveRecord(rec.id, priv);
+        S.db.addLog(rec.id, 'scope', `공개 범위: ${SCOPE[isPriv(rec) ? 'private' : 'all']} → ${SCOPE[priv ? 'private' : 'all']}`, true).catch(() => {});
+      }
+      if (changed.length) await S.db.updateRecord(rec.id, patch, priv);
+      if (changed.length) S.db.addLog(rec.id, 'update', `수정: ${changed.map((k) => (k === 'origin' ? '구분' : FIELD_LABEL[k])).join(', ')}`, priv).catch(() => {});
+      toast(changed.length || moved ? '수정했습니다.' : '바뀐 내용이 없습니다.');
       location.hash = `#/records/${rec.id}`;
     } else {
       const followups = v.firstFu ? [{ id: uid(), date: v.date, text: v.firstFu, by: S.me.email, byName: S.me.name || '', at: new Date().toISOString() }] : [];
-      const id = await S.db.addRecord({ ...data, followups, archived: false, completedAt: data.status === 'done' ? today() : '' });
-      S.db.addLog(id, 'create', `등록: ${data.title}`).catch(() => {});
+      const id = await S.db.addRecord({ ...data, followups, archived: false, completedAt: data.status === 'done' ? today() : '' }, priv);
+      S.db.addLog(id, 'create', `등록: ${data.title}`, priv).catch(() => {});
       toast('저장했습니다.');
       location.hash = `#/records/${id}`;
     }
@@ -938,7 +974,7 @@ function renderSettings(view) {
   view.dataset.view = 'settings';
   const me = S.me; const u = S.user;
   const notifState = !('Notification' in window) ? 'unsupported' : Notification.permission;
-  const members = S.members.slice().sort((a, b) => ['admin', 'editor', 'viewer'].indexOf(a.role) - ['admin', 'editor', 'viewer'].indexOf(b.role) || (a.name || '').localeCompare(b.name || ''));
+  const members = S.members.slice().sort((a, b) => Object.keys(ROLE).indexOf(a.role) - Object.keys(ROLE).indexOf(b.role) || (a.name || '').localeCompare(b.name || ''));
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   // 다른 사람이 명단을 바꿔 화면이 다시 그려져도 입력하던 값은 유지합니다.
   const keep = {};
@@ -976,7 +1012,7 @@ function renderSettings(view) {
           <input class="input" name="email" type="email" placeholder="Google 계정 이메일" required>
           <input class="input" name="name" placeholder="이름" maxlength="40" required>
           <input class="input" name="mail" type="email" placeholder="회사 메일 (선택)" maxlength="120">
-          <select class="input" name="role"><option value="editor">편집자</option><option value="viewer">열람자</option><option value="admin">관리자</option></select>
+          <select class="input" name="role"><option value="editor">편집자</option><option value="viewer">열람자</option><option value="liaison">조합담당자</option><option value="admin">관리자</option></select>
           <button class="btn primary" type="submit">추가</button>
         </form>
       </div>
@@ -1067,6 +1103,7 @@ const actions = {
   myTab(el) { S.myTab = el.dataset.v; route(true); },
   clearQuick() { S.filters.quick = ''; route(true); },
   status(el) { S.filters.status = el.dataset.v; document.querySelectorAll('#statusSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
+  scope(el) { S.filters.scope = el.dataset.v; document.querySelectorAll('#scopeSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   origin(el) { S.filters.origin = el.dataset.v; document.querySelectorAll('#originSeg button').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   cat(el) { S.filters.cat = el.dataset.v; el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); renderRecords($('#view'), parseRoute().id, true); },
   archived(el) { S.filters.archived = !S.filters.archived; el.classList.toggle('on', S.filters.archived); renderRecords($('#view'), parseRoute().id, true); },
@@ -1089,8 +1126,8 @@ const actions = {
     const r = S.records.find((x) => x.id === el.dataset.id); const v = el.dataset.v;
     if (!r || r.status === v) return;
     try {
-      await S.db.updateRecord(r.id, { status: v, completedAt: v === 'done' ? today() : '' });
-      S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status].label} → ${STATUS[v].label}`).catch(() => {});
+      await S.db.updateRecord(r.id, { status: v, completedAt: v === 'done' ? today() : '' }, isPriv(r));
+      S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status].label} → ${STATUS[v].label}`, isPriv(r)).catch(() => {});
     } catch (e) { toast(saveErrorText(e), true); }
   },
   fuPerson(el) { el.classList.toggle('on'); syncDraft(); },
@@ -1121,9 +1158,9 @@ const actions = {
     el.disabled = true;
     try {
       S.draft = { ...newDraft(r), note: d.note };
-      await S.db.mergeRecord(r.id, merge);
-      S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}${target ? `, ${target}` : ''}): ${text.slice(0, 80)}`).catch(() => {});
-      if (finish) S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status]?.label || ''} → 완료 (대상자 전원 소통)`).catch(() => {});
+      await S.db.mergeRecord(r.id, merge, isPriv(r));
+      S.db.addLog(r.id, 'followup', `F/up 추가(${shortDate(date)}${target ? `, ${target}` : ''}): ${text.slice(0, 80)}`, isPriv(r)).catch(() => {});
+      if (finish) S.db.addLog(r.id, 'status', `상태: ${STATUS[r.status]?.label || ''} → 완료 (대상자 전원 소통)`, isPriv(r)).catch(() => {});
       toast(finish ? '대상자 전원과 소통하여 완료로 바꿨습니다.' : 'F/up을 추가했습니다.');
     } catch (e) { S.draft = d; route(true); toast(saveErrorText(e), true); }
     if (el.isConnected) el.disabled = false;
@@ -1134,9 +1171,9 @@ const actions = {
     if (note === (r.note || '')) { toast('바뀐 내용이 없습니다.'); return; }
     el.disabled = true;
     try {
-      await S.db.updateRecord(r.id, { note });
+      await S.db.updateRecord(r.id, { note }, isPriv(r));
       if (S.draft.id === r.id) S.draft.note = null;
-      S.db.addLog(r.id, 'update', '수정: 비고').catch(() => {});
+      S.db.addLog(r.id, 'update', '수정: 비고', isPriv(r)).catch(() => {});
       toast('비고를 저장했습니다.');
     } catch (e) { toast(saveErrorText(e), true); }
     if (el.isConnected) el.disabled = false;
@@ -1146,8 +1183,8 @@ const actions = {
     const f = (r.followups || []).find((x) => x.id === el.dataset.fu);
     if (!f || !confirm('이 F/up 내역을 삭제할까요?')) return;
     try {
-      await S.db.mergeRecord(r.id, (raw) => ({ followups: normRec(raw).followups.filter((x) => x.id !== f.id) }));
-      S.db.addLog(r.id, 'followup_delete', `F/up 삭제(${shortDate(f.date)}): ${f.text.slice(0, 80)}`).catch(() => {});
+      await S.db.mergeRecord(r.id, (raw) => ({ followups: normRec(raw).followups.filter((x) => x.id !== f.id) }), isPriv(r));
+      S.db.addLog(r.id, 'followup_delete', `F/up 삭제(${shortDate(f.date)}): ${f.text.slice(0, 80)}`, isPriv(r)).catch(() => {});
     } catch (e) { toast(saveErrorText(e), true); }
   },
   async archive(el) {
@@ -1155,8 +1192,8 @@ const actions = {
     const to = !r.archived;
     if (to && !confirm('이 기록을 보관함으로 옮길까요? 보관함에서 언제든 되돌릴 수 있습니다.')) return;
     try {
-      await S.db.updateRecord(r.id, { archived: to });
-      S.db.addLog(r.id, to ? 'archive' : 'restore', to ? '보관함으로 이동' : '보관 해제').catch(() => {});
+      await S.db.updateRecord(r.id, { archived: to }, isPriv(r));
+      S.db.addLog(r.id, to ? 'archive' : 'restore', to ? '보관함으로 이동' : '보관 해제', isPriv(r)).catch(() => {});
       toast(to ? '보관함으로 옮겼습니다.' : '보관을 해제했습니다.');
       if (to) location.hash = '#/records';
     } catch (e) { toast(saveErrorText(e), true); }
@@ -1165,8 +1202,8 @@ const actions = {
     const r = S.records.find((x) => x.id === el.dataset.id);
     if (!confirm(`"${r.title}" 기록을 완전히 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
     try {
-      await S.db.deleteRecord(r.id);
-      S.db.addLog(r.id, 'delete', `삭제: ${r.title}`).catch(() => {});
+      await S.db.deleteRecord(r.id, isPriv(r));
+      S.db.addLog(r.id, 'delete', `삭제: ${r.title}`, isPriv(r)).catch(() => {});
       toast('삭제했습니다.');
       location.hash = '#/records';
     } catch (e) { toast(saveErrorText(e), true); }
@@ -1187,6 +1224,7 @@ const actions = {
   },
   async install() { if (S.installEvt) { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; route(true); } },
   export() { exportPack(); },
+  exportMode(el) { exportPack(el.dataset.v); },
   closeModal() { closeModal(); },
   packSave(el) { if (S.pack) saveFile(S.pack[el.dataset.k]); },
   editMember(el) {
@@ -1425,12 +1463,27 @@ function showModal(html) {
   m.addEventListener('click', (e) => { if (e.target === m) closeModal(); });
   document.body.appendChild(m);
 }
-async function exportPack() {
+async function exportPack(mode) {
   if (!S.records.length) { toast('내보낼 기록이 없습니다.', true); return; }
+  // 담당자 전용 기록이 있으면, 파일에 포함할지 먼저 묻습니다(파일을 받는 사람에게 그대로 보이기 때문).
+  const nPriv = S.records.filter(isPriv).length;
+  if (nPriv && !mode) {
+    showModal(`
+      <h3>내보낼 범위</h3>
+      <p style="margin:0 0 12px;font-size:13.5px;line-height:1.6;color:var(--text-2)">담당자 전용 기록이 ${nPriv}건 있습니다. 내보낸 파일은 받는 사람 누구나 열어 볼 수 있으므로, 포함할지 선택해 주세요.</p>
+      <div class="btn-row" style="flex-direction:column;gap:8px">
+        <button class="btn dark" data-act="exportMode" data-v="public">전체 공개 기록만 내보내기</button>
+        <button class="btn" data-act="exportMode" data-v="all">담당자 전용 기록도 포함</button>
+        <button class="btn" data-act="closeModal">취소</button>
+      </div>`);
+    return;
+  }
+  const source = mode === 'public' ? S.records.filter((r) => !isPriv(r)) : S.records;
+  if (!source.length) { toast('내보낼 기록이 없습니다.', true); return; }
   showModal('<div class="spinner"></div><p style="text-align:center;margin:0;color:var(--text-3);font-size:13px">내보낼 파일을 만드는 중입니다.</p>');
   try {
     const mod = await import('./export.js');
-    S.pack = await mod.buildPack({ records: S.records.map((r) => ({ ...r })), nameOf, author: S.me.name || S.me.email, now: new Date() });
+    S.pack = await mod.buildPack({ records: source.map((r) => ({ ...r })), nameOf, author: S.me.name || S.me.email, now: new Date() });
   } catch (e) {
     console.error(e); closeModal(); toast('자료를 만들지 못했습니다. 네트워크 상태를 확인한 뒤 다시 시도해 주세요.', true); return;
   }
@@ -1490,12 +1543,17 @@ function startData() {
     const r0 = parseRoute();
     if (first || (r0.name !== 'new' && r0.name !== 'edit')) route(true); else updateChrome();
     checkAlerts();
-  }, onErr);
+  }, onErr, canPrivate());
   S.db.subMembers((ms) => {
     S.members = ms;
     const mine = ms.find((m) => m.email === S.me.email);
     if (!mine) { renderDenied(S.user.email, '명단에서 삭제되어 더 이상 들어올 수 없습니다.'); return; }
-    if (mine.role !== S.me.role) { S.me = { ...S.me, ...mine }; renderShell(); lastRouteKey = ''; route(true); return; }
+    if (mine.role !== S.me.role) {
+      const was = canPrivate(); S.me = { ...S.me, ...mine };
+      // 담당자 전용 기록을 볼 수 있는지가 달라지면 처음부터 다시 불러옵니다.
+      if (was !== canPrivate()) { location.reload(); return; }
+      renderShell(); lastRouteKey = ''; route(true); return;
+    }
     S.me = { ...S.me, ...mine };
     const r = parseRoute();
     if (r.name === 'settings') route(true);

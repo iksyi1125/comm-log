@@ -49,6 +49,7 @@ button{ cursor:pointer; }
 .sync-dot{ width:7px; height:7px; border-radius:50%; background:#cfc6b6; flex:none; }
 .sync-dot.ok{ background:var(--ok); } .sync-dot.pending{ background:var(--accent); } .sync-dot.err{ background:var(--danger); }
 .sync-text{ font-size:12px; font-weight:700; color:var(--danger); }
+.tag.sc{ background:transparent; color:var(--danger); border:1px solid var(--danger); }
 .relay-tag{ font-size:11.5px; font-weight:700; color:var(--accent-text); border:1px solid var(--accent); padding:3px 8px; white-space:nowrap; }
 .relay-tag[hidden], .relay-btn[hidden]{ display:none; }
 .relay-btn{ width:26px; height:26px; padding:0; display:inline-flex; align-items:center; justify-content:center; background:transparent; border:1px solid var(--line); color:var(--text); cursor:pointer; flex:none; }

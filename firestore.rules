@@ -2,7 +2,9 @@ rules_version = '2';
 
 // 소통기록 앱 보안 규칙
 // - 허용 명단(members)에 이메일이 등록된 Google 계정만 데이터에 접근할 수 있습니다.
-// - 등급: admin(관리자, 명단과 설정 관리) / editor(편집자, 기록 작성·수정) / viewer(열람자, 보기만)
+// - 등급: admin(관리자, 명단과 설정 관리) / liaison(조합담당자, 편집자 권한 + 담당자 전용 기록) /
+//         editor(편집자, 기록 작성·수정) / viewer(열람자, 보기만)
+// - 담당자 전용 기록(records_private)과 그 변경 이력(logs_private)은 관리자와 조합담당자만 읽고 쓸 수 있습니다.
 // - 기록 삭제는 관리자만 가능하고, 편집자는 보관 처리만 할 수 있습니다.
 // - 변경 이력(logs)은 추가만 가능하며, 누구도 수정하거나 지울 수 없습니다.
 service cloud.firestore {
@@ -26,7 +28,10 @@ service cloud.firestore {
       return get(memberPath()).data.role;
     }
     function isEditor() {
-      return isMember() && myRole() in ['admin', 'editor'];
+      return isMember() && myRole() in ['admin', 'liaison', 'editor'];
+    }
+    function isLiaison() {
+      return isMember() && myRole() in ['admin', 'liaison'];
     }
     function isAdmin() {
       return isMember() && myRole() == 'admin';
@@ -51,7 +56,7 @@ service cloud.firestore {
       allow create, update: if isAdmin()
         && memberEmail == memberEmail.lower()
         && request.resource.data.keys().hasOnly(['name', 'role', 'mail', 'updatedBy', 'updatedAt'])
-        && request.resource.data.role in ['admin', 'editor', 'viewer']
+        && request.resource.data.role in ['admin', 'liaison', 'editor', 'viewer']
         // mail: 회의 자료를 받을 회사 메일(선택 항목). 없으면 로그인 이메일로 보냅니다.
         && validMail(request.resource.data)
         && isShortString(request.resource.data.name, 40)
@@ -107,30 +112,69 @@ service cloud.firestore {
         && d.updatedAt == request.time;
     }
 
+    function recPath(col, id) {
+      return /databases/$(database)/documents/$(col)/$(id);
+    }
+    // 공개 범위 변경: 같은 기록을 다른 쪽 저장 공간으로 옮기는 경우입니다(한 번의 묶음 쓰기로 저쪽을 지우고 이쪽에 만듦).
+    // 관리자와 조합담당자만 할 수 있고, 처음 작성한 사람과 시각은 그대로 유지해야 합니다.
+    function movedFrom(col, id) {
+      return isLiaison()
+        && exists(recPath(col, id))
+        && !existsAfter(recPath(col, id))
+        && request.resource.data.createdBy == get(recPath(col, id)).data.createdBy
+        && request.resource.data.createdAt == get(recPath(col, id)).data.createdAt;
+    }
+    function movedTo(col, id) {
+      return isLiaison() && existsAfter(recPath(col, id));
+    }
+
+    // 전체 공개 기록
     match /records/{recordId} {
       allow read: if isMember();
       allow create: if isEditor()
         && validRecord(request.resource.data)
-        && request.resource.data.createdBy == myEmail()
-        && request.resource.data.createdAt == request.time;
+        && ((request.resource.data.createdBy == myEmail() && request.resource.data.createdAt == request.time)
+          || movedFrom('records_private', recordId));
       allow update: if isEditor()
         && validRecord(request.resource.data)
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || movedTo('records_private', recordId);
+    }
+
+    // 담당자 전용 기록: 관리자와 조합담당자만 읽고 쓸 수 있습니다.
+    match /records_private/{recordId} {
+      allow read: if isLiaison();
+      allow create: if isLiaison()
+        && validRecord(request.resource.data)
+        && ((request.resource.data.createdBy == myEmail() && request.resource.data.createdAt == request.time)
+          || movedFrom('records', recordId));
+      allow update: if isLiaison()
+        && validRecord(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() || movedTo('records', recordId);
     }
 
     // ── 변경 이력 ────────────────────────────────────────
+    function validLog(d) {
+      return d.keys().hasOnly(['recordId', 'action', 'summary', 'by', 'byName', 'at'])
+        && d.recordId is string
+        && isShortString(d.action, 30)
+        && isShortString(d.summary, 1000)
+        && isShortString(d.byName, 40)
+        && d.by == myEmail()
+        && d.at == request.time;
+    }
     match /logs/{logId} {
       allow read: if isMember();
-      allow create: if isEditor()
-        && request.resource.data.keys().hasOnly(['recordId', 'action', 'summary', 'by', 'byName', 'at'])
-        && request.resource.data.recordId is string
-        && isShortString(request.resource.data.action, 30)
-        && isShortString(request.resource.data.summary, 1000)
-        && isShortString(request.resource.data.byName, 40)
-        && request.resource.data.by == myEmail()
-        && request.resource.data.at == request.time;
+      allow create: if isEditor() && validLog(request.resource.data);
+      allow update, delete: if false;
+    }
+    // 담당자 전용 기록의 변경 이력
+    match /logs_private/{logId} {
+      allow read: if isLiaison();
+      allow create: if isLiaison() && validLog(request.resource.data);
       allow update, delete: if false;
     }
 

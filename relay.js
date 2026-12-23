@@ -73,6 +73,8 @@ export async function probeDirect({ restBase, projectId, email, idToken, timeout
 export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
   const docBase = `projects/${projectId}/databases/(default)/documents`;
   const nameOf = (col, id) => `${docBase}/${col}/${id}`;
+  const recCol = (priv) => (priv ? 'records_private' : 'records');
+  let withPriv = false;
   const cache = { records: null, members: null, settings: null };
   const subs = { records: null, members: null, settings: null };
   const errs = [];
@@ -131,10 +133,13 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
           { method: 'GET', path: '/records?pageSize=300' },
           { method: 'GET', path: '/members?pageSize=300' },
           { method: 'GET', path: '/config/settings' },
+          // 담당자 전용 기록(관리자와 조합담당자만 요청). 읽기가 거부되면 없는 것으로 봅니다.
+          ...(withPriv ? [{ method: 'POST', path: ':runQuery', body: { structuredQuery: { from: [{ collectionId: 'records_private' }] } } }] : []),
         ]);
         const recs = await listAll('records', res[0]);
         const mems = await listAll('members', res[1]);
-        cache.records = recs.map((d) => ({ id: idOf(d.name), ...decFields(d.fields) }));
+        const prv = withPriv && res[3] && res[3].status === 200 && Array.isArray(res[3].body) ? res[3].body.filter((x) => x.document).map((x) => x.document) : [];
+        cache.records = [...recs.map((d) => ({ id: idOf(d.name), ...decFields(d.fields) })), ...prv.map((d) => ({ id: idOf(d.name), ...decFields(d.fields), scope: 'private' }))];
         cache.members = mems.map((d) => ({ email: idOf(d.name), ...decFields(d.fields) }));
         cache.settings = res[2].status === 404 ? { categories: [] } : decFields(check(res[2]).fields);
         lastLoad = Date.now();
@@ -160,6 +165,17 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
   // 저장 직후 화면에 바로 반영하고, 잠시 뒤 저장소의 실제 값으로 다시 맞춥니다.
   const local = (key, fn) => { if (cache[key] !== null) { cache[key] = fn(cache[key]); emit(key); } reloadSoon(); };
   const iso = () => new Date().toISOString();
+  // 기록 한 건을 원본 형태(항목 값, 마지막 수정 시각)로 읽습니다. 전용 기록은 스크립트가 질의로만 전달하므로 이름으로 찾습니다.
+  async function readRec(id, priv) {
+    if (!priv) return check((await call([{ method: 'GET', path: '/records/' + encodeURIComponent(id) }]))[0]);
+    const rows = check((await call([{ method: 'POST', path: ':runQuery', body: { structuredQuery: {
+      from: [{ collectionId: 'records_private' }], limit: 1,
+      where: { fieldFilter: { field: { fieldPath: '__name__' }, op: 'EQUAL', value: { referenceValue: nameOf('records_private', id) } } },
+    } } }]))[0]);
+    const hit = (Array.isArray(rows) ? rows : []).find((x) => x.document);
+    if (!hit) throw fail('not-found');
+    return hit.document;
+  }
 
   return {
     kind: 'relay',
@@ -177,23 +193,32 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
       if (res.status === 404) return null;
       return { email, ...decFields(check(res).fields) };
     },
-    subRecords(cb, err) { subs.records = cb; if (err) errs.push(err); if (cache.records) emit('records', true); start(); },
+    subRecords(cb, err, priv) { withPriv = !!priv; subs.records = cb; if (err) errs.push(err); if (cache.records) emit('records', true); start(); },
     subMembers(cb) { subs.members = cb; if (cache.members) emit('members', true); start(); },
     subSettings(cb) { subs.settings = cb; if (cache.settings) emit('settings', true); start(); },
-    async addRecord(data) {
+    async addRecord(data, priv) {
       const id = newId(); const me = meEmail();
       await commit([{
-        update: { name: nameOf('records', id), fields: encFields({ ...data, createdBy: me, updatedBy: me }) },
+        update: { name: nameOf(recCol(priv), id), fields: encFields({ ...data, createdBy: me, updatedBy: me }) },
         updateTransforms: [{ fieldPath: 'createdAt', ...now }, { fieldPath: 'updatedAt', ...now }],
         currentDocument: { exists: false },
       }]);
-      local('records', (l) => [...l, { id, ...data, createdBy: me, createdAt: iso(), updatedBy: me, updatedAt: iso() }]);
+      local('records', (l) => [...l, { id, ...data, createdBy: me, createdAt: iso(), updatedBy: me, updatedAt: iso(), ...(priv ? { scope: 'private' } : {}) }]);
       return id;
     },
-    async updateRecord(id, patch) {
+    async moveRecord(id, toPriv) {
+      const me = meEmail();
+      const d = await readRec(id, !toPriv);
+      await commit([
+        { update: { name: nameOf(recCol(toPriv), id), fields: { ...d.fields, ...encFields({ updatedBy: me }) } }, updateTransforms: [{ fieldPath: 'updatedAt', ...now }], currentDocument: { exists: false } },
+        { delete: nameOf(recCol(!toPriv), id), currentDocument: { updateTime: d.updateTime } },
+      ]);
+      local('records', (l) => l.map((r) => { if (r.id !== id) return r; const n = { ...r }; if (toPriv) n.scope = 'private'; else delete n.scope; return n; }));
+    },
+    async updateRecord(id, patch, priv) {
       const me = meEmail();
       await commit([{
-        update: { name: nameOf('records', id), fields: encFields({ ...patch, updatedBy: me }) },
+        update: { name: nameOf(recCol(priv), id), fields: encFields({ ...patch, updatedBy: me }) },
         updateMask: { fieldPaths: [...Object.keys(patch), 'updatedBy'] },
         updateTransforms: [{ fieldPath: 'updatedAt', ...now }],
         currentDocument: { exists: true },
@@ -204,15 +229,15 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
      * 저장 직전에 저장소의 최신 기록을 다시 읽어서 fn(최신 기록)이 돌려준 항목만 고칩니다.
      * 읽은 뒤에 다른 사람이 같은 기록을 고쳤으면 저장이 거부되므로, 다시 읽어서 재시도합니다.
      */
-    async mergeRecord(id, fn) {
+    async mergeRecord(id, fn, priv) {
       const me = meEmail();
       for (let i = 0; ; i++) {
-        const d = check((await call([{ method: 'GET', path: '/records/' + encodeURIComponent(id) }]))[0]);
+        const d = await readRec(id, priv);
         const patch = fn({ id, ...decFields(d.fields) });
         if (!patch) return null;
         try {
           await commit([{
-            update: { name: nameOf('records', id), fields: encFields({ ...patch, updatedBy: me }) },
+            update: { name: nameOf(recCol(priv), id), fields: encFields({ ...patch, updatedBy: me }) },
             updateMask: { fieldPaths: [...Object.keys(patch), 'updatedBy'] },
             updateTransforms: [{ fieldPath: 'updatedAt', ...now }],
             currentDocument: { updateTime: d.updateTime },
@@ -246,24 +271,26 @@ export function createRelayDB({ endpoint, projectId, getToken, getMe }) {
         return data;
       }
     },
-    async deleteRecord(id) {
-      await commit([{ delete: nameOf('records', id) }]);
+    async deleteRecord(id, priv) {
+      await commit([{ delete: nameOf(recCol(priv), id) }]);
       local('records', (l) => l.filter((r) => r.id !== id));
     },
-    async addLog(recordId, action, summary) {
+    async addLog(recordId, action, summary, priv) {
       const m = getMe();
       await commit([{
-        update: { name: nameOf('logs', newId()), fields: encFields({ recordId, action, summary: String(summary).slice(0, 1000), by: m.email, byName: (m.name || '').slice(0, 40) }) },
+        update: { name: nameOf(priv ? 'logs_private' : 'logs', newId()), fields: encFields({ recordId, action, summary: String(summary).slice(0, 1000), by: m.email, byName: (m.name || '').slice(0, 40) }) },
         updateTransforms: [{ fieldPath: 'at', ...now }],
         currentDocument: { exists: false },
       }]);
     },
-    async getLogs(recordId) {
-      const rows = check((await call([{
+    async getLogs(recordId, priv) {
+      const q = (c) => ({
         method: 'POST', path: ':runQuery',
-        body: { structuredQuery: { from: [{ collectionId: 'logs' }], where: { fieldFilter: { field: { fieldPath: 'recordId' }, op: 'EQUAL', value: { stringValue: recordId } } } } },
-      }]))[0]);
-      return (Array.isArray(rows) ? rows : []).filter((x) => x.document).map((x) => decFields(x.document.fields));
+        body: { structuredQuery: { from: [{ collectionId: c }], where: { fieldFilter: { field: { fieldPath: 'recordId' }, op: 'EQUAL', value: { stringValue: recordId } } } } },
+      });
+      const res = await call(priv ? [q('logs'), q('logs_private')] : [q('logs')]);
+      const rows = (r) => (r && r.status === 200 && Array.isArray(r.body) ? r.body : []).filter((x) => x.document).map((x) => decFields(x.document.fields));
+      return [...rows({ status: 200, body: check(res[0]) }), ...rows(res[1])];
     },
     async setMember(email, { name, role, mail }) {
       const data = { name, role, ...(mail ? { mail } : {}) };
